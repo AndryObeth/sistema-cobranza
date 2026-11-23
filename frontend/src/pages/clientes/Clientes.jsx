@@ -1,9 +1,9 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import Layout from '../../components/Layout.jsx'
 import api from '../../api.js'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { encodePlusCode, decodePlusCode, normalizePlusCode } from '../../utils/plusCode.js'
-import { sinAcentos } from '../../utils/texto.js'
+import { sinAcentos, fonetico, coincideNombre } from '../../utils/texto.js'
 import UbicacionesPanel from '../../components/UbicacionesPanel.jsx'
 
 const fmt = n => `$${parseFloat(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`
@@ -510,6 +510,8 @@ export default function Clientes() {
   const [filtroNombre, setFiltroNombre]     = useState('')
   const [filtroRuta, setFiltroRuta]         = useState('')
   const [cargando, setCargando]             = useState(true)
+  const [listaMP, setListaMP]               = useState([])
+  const [vista, setVista]                   = useState('todos') // todos | activos | mp
   const [modalAbierto, setModalAbierto]     = useState(false)
   const [clienteEditando, setClienteEditando] = useState(null) // id o null
   const [clienteExpediente, setClienteExpediente] = useState(null)
@@ -545,7 +547,16 @@ export default function Clientes() {
   const [textoManual, setTextoManual]           = useState('')
   const [fusionandoManual, setFusionandoManual] = useState(false)
 
-  useEffect(() => { cargarClientes() }, [])
+  useEffect(() => { cargarClientes(); cargarMP() }, [])
+
+  const cargarMP = async () => {
+    try {
+      const res = await api.get('/lista-negra')
+      setListaMP(res.data)
+    } catch {
+      console.error('Error al cargar lista negra')
+    }
+  }
 
   const cargarClientes = async () => {
     try {
@@ -674,12 +685,103 @@ export default function Clientes() {
     }
   }
 
-  const clientesFiltrados = clientes.filter(c => {
+  // Liga cada registro de Lista Negra (MP) a su cliente: por id_cliente (cuando se
+  // mandó desde "Cancelar cuenta") o, en altas manuales, por nombre igual
+  // ignorando faltas de ortografía comunes (s/z, b/v, h...).
+  const { filasTodas, totalActivos, totalMP } = useMemo(() => {
+    const porNombre = new Map()
+    for (const c of clientes) {
+      const k = fonetico(c.nombre)
+      if (!porNombre.has(k)) porNombre.set(k, [])
+      porNombre.get(k).push(c)
+    }
+    // Para coincidencias por nombre: confirma con teléfono o colonia, para no
+    // marcar como MP a alguien que solo se llama igual.
+    const digitos = t => (t || '').replace(/\D/g, '').slice(-10)
+    const mismoTel = (a, b) => {
+      const x = digitos(a), y = digitos(b)
+      if (x.length < 10 || y.length < 10) return false
+      let dif = 0
+      for (let i = 0; i < 10; i++) if (x[i] !== y[i]) dif++
+      return dif <= 1 // tolera un dígito mal capturado
+    }
+    const limpiaCol = t => fonetico(t).replace(/\b(col|colonia|la|el|las|los|de|del)\b/g, ' ').replace(/\s+/g, ' ').trim()
+    const mismaColonia = (a, b) => {
+      const x = limpiaCol(a), y = limpiaCol(b)
+      return !!x && !!y && (x.includes(y) || y.includes(x))
+    }
+    const comparar = (c, r) => {
+      if (mismoTel(c.telefono, r.telefono)) return { nivel: 'confirmado', razon: 'mismo nombre y teléfono' }
+      if (mismaColonia(c.colonia, r.colonia)) return { nivel: 'confirmado', razon: 'mismo nombre y colonia' }
+      return { nivel: 'posible', razon: 'solo coincide el nombre — verificar domicilio y teléfono' }
+    }
+
+    const mpDeCliente = new Map() // id_cliente -> { registro, nivel, razon }
+    const sueltos = []
+    for (const r of listaMP) {
+      const porId = r.id_cliente && clientes.find(c => c.id_cliente === r.id_cliente)
+      const ligados = porId ? [porId] : (porNombre.get(fonetico(r.nombre)) || [])
+      if (ligados.length === 0) { sueltos.push(r); continue }
+      for (const c of ligados) {
+        const info = porId ? { nivel: 'confirmado', razon: 'cuenta mandada a MP' } : comparar(c, r)
+        const previo = mpDeCliente.get(c.id_cliente)
+        if (!previo || (previo.nivel === 'posible' && info.nivel === 'confirmado')) {
+          mpDeCliente.set(c.id_cliente, { registro: r, ...info })
+        }
+      }
+    }
+    const filas = clientes.map(c => ({ ...c, mp: mpDeCliente.get(c.id_cliente) || null }))
+    for (const r of sueltos) {
+      filas.push({
+        id_cliente: `mp-${r.id_lista_negra}`, sinExpediente: true,
+        numero_expediente: '', nombre: r.nombre, alias: r.alias, telefono: r.telefono,
+        municipio: r.municipio, ruta: null, dia_cobranza: null, estado_cliente: null,
+        mp: { registro: r, nivel: 'confirmado', razon: 'registrado en Lista Negra' },
+      })
+    }
+    const totalMP = filas.filter(f => f.mp).length
+    return { filasTodas: filas, totalActivos: filas.length - totalMP, totalMP }
+  }, [clientes, listaMP])
+
+  const clientesFiltrados = filasTodas.filter(c => {
+    if (vista === 'activos' && c.mp)  return false
+    if (vista === 'mp'      && !c.mp) return false
     if (filtroExp    && !normalizarTexto(c.numero_expediente).includes(normalizarTexto(filtroExp))) return false
-    if (filtroNombre && !normalizarTexto(c.nombre).includes(normalizarTexto(filtroNombre))) return false
+    if (filtroNombre && !coincideNombre(`${c.nombre} ${c.alias || ''}`, filtroNombre)) return false
     if (filtroRuta   && c.ruta !== filtroRuta) return false
     return true
   })
+  const totalVista = vista === 'activos' ? totalActivos : vista === 'mp' ? totalMP : filasTodas.length
+
+  const abrirFila = (c) => {
+    if (c.sinExpediente) {
+      const r = c.mp.registro
+      alert(`⛔ MP — NO VENDER\n\n${r.nombre}${r.municipio ? ` (${r.municipio})` : ''}\n\nMotivo: ${r.motivo}${r.observaciones ? `\n\n${r.observaciones}` : ''}\n\nRegistrado en Lista Negra (sin expediente en Clientes).`)
+      return
+    }
+    abrirExpediente(c.id_cliente)
+  }
+
+  const badgeMP = (c) => {
+    if (!c.mp) return null
+    const posible = c.mp.nivel === 'posible'
+    return (
+      <span title={`Lista Negra (${c.mp.razon}): ${c.mp.registro.motivo}`}
+        className={`inline-flex items-center gap-1 ml-2 px-2 py-0.5 rounded-full text-xs font-bold text-white align-middle ${posible ? 'bg-amber-500' : 'bg-red-600'}`}>
+        {posible ? '⚠ ¿MP?' : '⛔ MP'}
+      </span>
+    )
+  }
+
+  // Texto bajo el nombre: motivo, y si solo coincide el nombre, los datos del MP
+  // para comparar contra los del cliente.
+  const detalleMP = (c) => {
+    if (!c.mp) return null
+    const r = c.mp.registro
+    if (c.mp.nivel !== 'posible') return r.motivo
+    const datos = [r.colonia && `col. ${r.colonia}`, r.municipio, r.telefono && `tel. ${r.telefono}`].filter(Boolean).join(' · ')
+    return `Mismo nombre que un MP${datos ? ` (${datos})` : ''} — verificar si es la misma persona`
+  }
 
   const abrirNuevo = () => {
     setClienteEditando(null)
@@ -806,9 +908,9 @@ export default function Clientes() {
         <div>
           <h2 className="text-2xl font-bold text-gray-800">Clientes</h2>
           <p className="text-gray-500 text-sm mt-1">
-            {clientesFiltrados.length !== clientes.length
-              ? `${clientesFiltrados.length} de ${clientes.length} clientes`
-              : `${clientes.length} clientes registrados`}
+            {clientesFiltrados.length !== totalVista
+              ? `${clientesFiltrados.length} de ${totalVista} clientes`
+              : `${totalVista} clientes`}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -829,6 +931,19 @@ export default function Clientes() {
             + Nuevo cliente
           </button>
         </div>
+      </div>
+
+      <div className="mb-3 flex gap-2 overflow-x-auto">
+        {[
+          ['todos',   `Todos (${filasTodas.length})`, 'bg-gray-800 text-white'],
+          ['activos', `✅ Activos (${totalActivos})`, 'bg-green-600 text-white'],
+          ['mp',      `⛔ MP (${totalMP})`,           'bg-red-600 text-white'],
+        ].map(([k, label, activo]) => (
+          <button key={k} onClick={() => setVista(k)}
+            className={`px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition ${vista === k ? activo : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-50'}`}>
+            {label}
+          </button>
+        ))}
       </div>
 
       <div className="mb-4 flex flex-col sm:flex-row gap-2">
@@ -873,19 +988,23 @@ export default function Clientes() {
           {/* Cards — móvil */}
           <div className="sm:hidden space-y-3">
             {clientesFiltrados.map(c => (
-              <div key={c.id_cliente} onClick={() => abrirExpediente(c.id_cliente)}
-                className="bg-white rounded-2xl shadow p-4 active:bg-blue-50 transition cursor-pointer">
+              <div key={c.id_cliente} onClick={() => abrirFila(c)}
+                className={`rounded-2xl shadow p-4 transition cursor-pointer ${!c.mp ? 'bg-white active:bg-blue-50' : c.mp.nivel === 'posible' ? 'bg-amber-50 border-l-4 border-amber-500 active:bg-amber-100' : 'bg-red-50 border-l-4 border-red-600 active:bg-red-100'}`}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="font-medium text-gray-800 truncate">
                       {c.nombre}
                       {c.alias && <span className="text-gray-400 font-normal"> ({c.alias})</span>}
+                      {badgeMP(c)}
                     </p>
-                    <p className="text-xs text-gray-400 font-mono">{c.numero_expediente}</p>
+                    <p className="text-xs text-gray-400 font-mono">{c.sinExpediente ? 'Sin expediente' : c.numero_expediente}</p>
+                    {c.mp && <p className={`text-xs mt-1 line-clamp-2 ${c.mp.nivel === 'posible' ? 'text-amber-700' : 'text-red-700'}`}>{detalleMP(c)}</p>}
                   </div>
-                  <span className={`shrink-0 px-2 py-0.5 rounded-full text-xs font-medium ${estadoColor[c.estado_cliente]}`}>
-                    {c.estado_cliente}
-                  </span>
+                  {c.estado_cliente && (
+                    <span className={`shrink-0 px-2 py-0.5 rounded-full text-xs font-medium ${estadoColor[c.estado_cliente]}`}>
+                      {c.estado_cliente}
+                    </span>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-xs text-gray-500">
                   {c.ruta && <span>Ruta {c.ruta}</span>}
@@ -893,7 +1012,7 @@ export default function Clientes() {
                   {c.dia_cobranza && <span>{LABEL_DIA_COBRANZA[c.dia_cobranza]}</span>}
                   {c.telefono && <span>{c.telefono}</span>}
                 </div>
-                {esAdmin && (
+                {esAdmin && !c.sinExpediente && (
                   <div className="flex justify-end mt-2">
                     <button
                       onClick={e => abrirEdicion(e, c)}
@@ -925,30 +1044,34 @@ export default function Clientes() {
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {clientesFiltrados.map(c => (
-                    <tr key={c.id_cliente} onClick={() => abrirExpediente(c.id_cliente)}
-                      className="hover:bg-blue-50 transition cursor-pointer">
-                      <td className="px-4 md:px-6 py-4 font-mono text-gray-500 text-xs whitespace-nowrap">{c.numero_expediente}</td>
+                    <tr key={c.id_cliente} onClick={() => abrirFila(c)}
+                      className={`transition cursor-pointer ${!c.mp ? 'hover:bg-blue-50' : c.mp.nivel === 'posible' ? 'bg-amber-50 hover:bg-amber-100' : 'bg-red-50 hover:bg-red-100'}`}>
+                      <td className={`px-4 md:px-6 py-4 font-mono text-gray-500 text-xs whitespace-nowrap ${!c.mp ? '' : c.mp.nivel === 'posible' ? 'border-l-4 border-amber-500' : 'border-l-4 border-red-600'}`}>{c.sinExpediente ? '—' : c.numero_expediente}</td>
                       <td className="px-4 md:px-6 py-4 font-medium text-gray-800">
                         {c.nombre}
                         {c.alias && <span className="text-gray-400 font-normal ml-2">({c.alias})</span>}
+                        {badgeMP(c)}
+                        {c.mp && <p className={`text-xs font-normal mt-1 line-clamp-1 ${c.mp.nivel === 'posible' ? 'text-amber-700' : 'text-red-700'}`}>{detalleMP(c)}</p>}
                       </td>
                       <td className="px-6 py-4 text-gray-600">{c.telefono || '—'}</td>
                       <td className="hidden md:table-cell px-6 py-4 text-gray-600">{c.municipio || '—'}</td>
                       <td className="px-6 py-4 text-gray-600">{c.ruta || '—'}</td>
                       <td className="hidden md:table-cell px-6 py-4 text-gray-600">{LABEL_DIA_COBRANZA[c.dia_cobranza] || '—'}</td>
                       <td className="px-4 md:px-6 py-4">
-                        <span className={`px-2 py-1 rounded-full text-xs font-medium ${estadoColor[c.estado_cliente]}`}>
-                          {c.estado_cliente}
-                        </span>
+                        {c.estado_cliente ? (
+                          <span className={`px-2 py-1 rounded-full text-xs font-medium ${estadoColor[c.estado_cliente]}`}>
+                            {c.estado_cliente}
+                          </span>
+                        ) : <span className="px-2 py-1 rounded-full text-xs font-medium bg-red-100 text-red-700">no vender</span>}
                       </td>
                       {esAdmin && (
                         <td className="px-4 md:px-6 py-4 text-right">
-                          <button
+                          {!c.sinExpediente && <button
                             onClick={e => abrirEdicion(e, c)}
                             className="text-xs px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition font-medium"
                           >
                             Editar
-                          </button>
+                          </button>}
                         </td>
                       )}
                     </tr>
