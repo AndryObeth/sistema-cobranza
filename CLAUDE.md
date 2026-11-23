@@ -157,6 +157,9 @@ Cobradores y jefe_camioneta reciben datos filtrados por `rutas_asignadas` (array
 ### Lista Negra (MP / mala paga)
 - Modelo `ListaNegra`, página `/lista-negra`. Alta manual solo admin (`POST /api/lista-negra`)
 - Al cancelar una cuenta en Cobranza (`POST /cuentas/:id/cancelar`, admin/supervisor) se puede marcar **"Mandar a MP"** (`enviar_mp: true`): en la misma transacción crea el registro con datos del cliente + `id_cliente`, `numero_cuenta`, `saldo_pendiente`, `ultimo_abono_monto`, `ultimo_abono_fecha` (campos opcionales, vacíos en altas manuales)
+- **MP en Clientes** (`Clientes.jsx`, solo frontend): pestañas Todos / Activos / MP con contador (Activos = cuentas reales sin MP). Cada registro de Lista Negra se liga a un cliente por `id_cliente`, o en altas manuales por nombre fonético igual (`fonetico()` en `utils/texto.js`). Una coincidencia solo por nombre se confirma con teléfono (últimos 10 dígitos, tolera 1 dígito distinto) o colonia; si no coincide ninguno se marca **"⚠ ¿MP?"** en ámbar con los datos del MP para verificar (homónimos). Registros MP sin expediente también aparecen en la lista (no editables, al tocarlos muestran el motivo)
+- **Localidades en Lista Negra**: selectores municipio → colonia con conteo y tarjetas agrupadas por municipio. Municipio/colonia se agrupan por clave normalizada (sin estado "Oax/Veracruz", sin "Jose/Villa", sin artículos, fonética), porque se capturan de muchas formas. "Generar lista" abre hoja imprimible/PDF de "NO VENDER" (municipio > colonia, con casilla ☐) para jefes de grupo; "Compartir" manda el mismo listado en texto (`navigator.share`, o portapapeles en escritorio)
+- Búsqueda de nombres tolerante: `fonetico()`/`coincideNombre()` en `utils/texto.js` ignoran acentos, s/z/x/c(e,i), b/v, h muda, ll/y, qu/k, letras dobles y orden de palabras. Se usa en Clientes (caso real: "Juares" en MP vs "Juarez" en Clientes no se encontraba)
 
 ### Comisiones
 - **Cobrador:** 12% de cada pago registrado (por defecto)
@@ -241,6 +244,9 @@ Scripts `.cjs` en `backend/` para correcciones puntuales de BD. Se ejecutan con 
 - Liquidación anticipada con descuento (cuenta vendida a largo plazo que el cliente liquida dentro de la ventana de 1/2/3 meses) funciona sin conexión: `GET /cuentas/:id/liquidacion-anticipada` no se cachea (depende de "hoy"), así que si falla, el frontend calcula la elegibilidad localmente (`frontend/src/utils/liquidacionAnticipada.js`, réplica de la lógica de `cuentas.js`) con los datos que ya vienen cacheados en el detalle de la cuenta (`venta.detalles.producto_rel` agregado a `/pagos/cuenta/:id` y `/pagos/todas-cuentas` para que el cálculo de 2/3 meses también funcione offline). Aplicar la liquidación (`POST /cuentas/:id/liquidar-anticipado`) ahora entra a la misma cola offline que pagos/visitas si no hay señal
 - "Mandar a MP" al cancelar cuenta: el cliente queda en Lista Negra con saldo pendiente y último abono; las tarjetas de Lista Negra muestran esos datos (migración `20261113180000_lista_negra_datos_cuenta`)
 - Fix liquidación anticipada de 3 meses: antes usaba `precio_3_meses` del producto (semanal redondeado × 12) y el descuento salía menor al 20% (caso cuenta 353-E: $620 en vez de $700); ahora es 20% exacto del precio original
+- Monto del pago en Cobranza: flechas (botones y teclado) suben/bajan en múltiplos de 50 con tope en el saldo; la captura manual sigue aceptando cualquier monto con centavos (`step` 0.01, spinner nativo oculto)
+- Clientes MP visibles en Clientes con pestañas Activos/MP y etiqueta visual; búsqueda tolerante a faltas de ortografía (ver "Lista Negra")
+- Lista Negra: filtro por municipio/colonia, generación de lista imprimible y compartible de "no vender" por localidad
 
 ## Scripts de utilidad (raíz del proyecto)
 
