@@ -3149,13 +3149,45 @@ export default function Cobranza() {
                   <div className="grid grid-cols-2 gap-4">
                     <div className="col-span-2">
                       <label className="block text-sm font-medium text-gray-700 mb-1">Monto del pago *</label>
-                      <input
-                        type="number" step="0.01" min="0.01" max={saldo} required
-                        value={formPago.monto_pago}
-                        onChange={e => setFormPago({ ...formPago, monto_pago: e.target.value })}
-                        className="w-full border border-gray-300 rounded-lg px-3 py-3 text-xl font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        placeholder="0.00"
-                      />
+                      {(() => {
+                        // Flechas (teclado y botones) suben/bajan en múltiplos de 50;
+                        // el monto manual sigue aceptando cualquier cantidad (step 0.01).
+                        const PASO = 50
+                        const ajustarMonto = (dir) => {
+                          const actual = parseFloat(formPago.monto_pago) || 0
+                          let nuevo = dir > 0
+                            ? Math.floor(actual / PASO) * PASO + PASO
+                            : Math.ceil(actual / PASO) * PASO - PASO
+                          const tope = parseFloat(saldo)
+                          if (dir > 0 && !isNaN(tope) && tope > 0 && nuevo > tope) nuevo = tope
+                          if (nuevo < 0) nuevo = 0
+                          setFormPago(f => ({ ...f, monto_pago: String(Math.round(nuevo * 100) / 100) }))
+                        }
+                        return (
+                          <div className="relative">
+                            <input
+                              type="number" step="0.01" min="0.01" max={saldo} required
+                              value={formPago.monto_pago}
+                              onChange={e => setFormPago({ ...formPago, monto_pago: e.target.value })}
+                              onKeyDown={e => {
+                                if (e.key === 'ArrowUp') { e.preventDefault(); ajustarMonto(1) }
+                                else if (e.key === 'ArrowDown') { e.preventDefault(); ajustarMonto(-1) }
+                              }}
+                              onWheel={e => e.currentTarget.blur()}
+                              className="w-full border border-gray-300 rounded-lg pl-3 pr-12 py-3 text-xl font-bold focus:outline-none focus:ring-2 focus:ring-blue-500 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                              placeholder="0.00"
+                            />
+                            <div className="absolute inset-y-1 right-1 flex flex-col w-9">
+                              <button type="button" tabIndex={-1} onClick={() => ajustarMonto(1)}
+                                className="flex-1 flex items-center justify-center text-gray-500 hover:bg-gray-100 active:bg-gray-200 rounded-t-md text-xs"
+                                aria-label="Subir 50">▲</button>
+                              <button type="button" tabIndex={-1} onClick={() => ajustarMonto(-1)}
+                                className="flex-1 flex items-center justify-center text-gray-500 hover:bg-gray-100 active:bg-gray-200 rounded-b-md text-xs"
+                                aria-label="Bajar 50">▼</button>
+                            </div>
+                          </div>
+                        )
+                      })()}
                       {formPago.monto_pago && montoIngresado > 0 && (
                         <div className="flex justify-between mt-1 text-xs text-gray-500">
                           <span>
