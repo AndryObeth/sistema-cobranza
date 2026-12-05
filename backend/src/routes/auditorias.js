@@ -23,6 +23,18 @@ const esAdmin      = rol => rol === 'administrador'
 const ESTADOS_CARTERA = ['activa', 'atraso', 'moroso']
 const TOLERANCIA = 1            // diferencia en pesos que se considera "cuadra"
 
+// Faltante = diferencia POSITIVA (la tarjeta marca menos deuda que el
+// sistema: el cliente pagó y no se registró). Una diferencia negativa no es
+// dinero faltante, así que no suma. "Pendiente" = anomalía sin resolver;
+// "confirmado" = el admin confirmó el faltante. Las aclaradas no cuentan.
+const WHERE_FALTANTE = { diferencia: { gt: 0 }, estado: { in: ['anomalia', 'confirmada'] } }
+function sumasFaltante(grupos, filtro = () => true) {
+  const suma = e => grupos.filter(g => g.estado === e && filtro(g)).reduce((t, g) => t + parseFloat(g._sum.diferencia || 0), 0)
+  const pendiente = parseFloat(suma('anomalia').toFixed(2))
+  const confirmado = parseFloat(suma('confirmada').toFixed(2))
+  return { faltante_pendiente: pendiente, faltante_confirmado: confirmado, faltante_total: parseFloat((pendiente + confirmado).toFixed(2)) }
+}
+
 // Fecha YYYY-MM-DD en horario de México (mismo criterio que el resto del sistema).
 const fechaMX = d => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' })
 
@@ -91,7 +103,7 @@ router.get('/cobradores', auth, async (req, res) => {
     })
     const desde90 = new Date(Date.now() - 90 * 86400000)
     const resultado = await Promise.all(cobradores.map(async c => {
-      const [cuentas, grupos, ultima] = await Promise.all([
+      const [cuentas, grupos, ultima, faltantes] = await Promise.all([
         prisma.cuenta.count({ where: whereCartera(c) }),
         prisma.auditoriaCuenta.groupBy({
           by: ['estado'],
@@ -102,6 +114,8 @@ router.get('/cobradores', auth, async (req, res) => {
           where: { id_cobrador: c.id_usuario, fecha_auditoria: { not: null } },
           orderBy: { fecha_auditoria: 'desc' }, select: { fecha_auditoria: true },
         }),
+        // Faltante histórico del cobrador (sin límite de fechas)
+        prisma.auditoriaCuenta.groupBy({ by: ['estado'], where: { id_cobrador: c.id_usuario, ...WHERE_FALTANTE }, _sum: { diferencia: true } }),
       ])
       const n = e => grupos.find(g => g.estado === e)?._count._all || 0
       return {
@@ -113,6 +127,7 @@ router.get('/cobradores', auth, async (req, res) => {
         anomalias_pendientes: n('anomalia'),
         confirmadas_90d: n('confirmada'),
         ultima_auditoria: ultima?.fecha_auditoria || null,
+        ...sumasFaltante(faltantes),
       }
     }))
     res.json(resultado)
@@ -221,7 +236,7 @@ router.get('/revisiones', auth, async (req, res) => {
     })
     const lotes = abiertos.map(l => l.id_lote)
     if (lotes.length === 0) return res.json([])
-    const [grupos, cabeceras] = await Promise.all([
+    const [grupos, cabeceras, faltantes] = await Promise.all([
       prisma.auditoriaCuenta.groupBy({ by: ['id_lote', 'estado'], where: { id_lote: { in: lotes } }, _count: { _all: true } }),
       prisma.auditoriaCuenta.findMany({
         where: { id_lote: { in: lotes } },
@@ -229,6 +244,7 @@ router.get('/revisiones', auth, async (req, res) => {
         orderBy: [{ id_lote: 'asc' }, { fecha_asignacion: 'asc' }],
         select: { id_lote: true, fecha_asignacion: true, cobrador: { select: { id_usuario: true, nombre: true } }, supervisor: { select: { nombre: true } } },
       }),
+      prisma.auditoriaCuenta.groupBy({ by: ['id_lote', 'estado'], where: { id_lote: { in: lotes }, ...WHERE_FALTANTE }, _sum: { diferencia: true } }),
     ])
     res.json(cabeceras.map(h => {
       const n = e => grupos.find(g => g.id_lote === h.id_lote && g.estado === e)?._count._all || 0
@@ -239,6 +255,7 @@ router.get('/revisiones', auth, async (req, res) => {
         cuadran: n('sin_anomalia') + n('aclarada'),
         anomalias: n('anomalia') + n('confirmada'),
         no_realizadas: n('no_realizada'),
+        ...sumasFaltante(faltantes, g => g.id_lote === h.id_lote),
       }
     }))
   } catch (error) {
@@ -284,6 +301,10 @@ router.get('/buscar', auth, async (req, res) => {
       },
       take: 20,
     })
+    // El número de cuenta exacto primero (buscar "80-E" no debe dejarlo
+    // debajo de otras coincidencias por nombre).
+    const exacta = c => (c.numero_cuenta || '').toLowerCase() === q.toLowerCase() ? 0 : 1
+    cuentas.sort((a, b) => exacta(a) - exacta(b))
     res.json(cuentas)
   } catch (error) {
     res.status(500).json({ error: 'Error al buscar cuentas', detalle: error.message })

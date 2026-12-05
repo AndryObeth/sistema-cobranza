@@ -142,11 +142,20 @@ export default function Supervision() {
   const conteoDia = {}
   pvCobrador.forEach(a => { const d = a.cliente?.dia_cobranza || 'sin_dia'; conteoDia[d] = (conteoDia[d] || 0) + 1 })
   const q = sinAcentos(busqueda.trim())
+  // Si lo escrito tiene números se busca como número de cuenta: exacto
+  // ("80-E") o por número sin letra ("80" → "80-E"), nunca "480-E"/"180-E"
+  // por contener el texto. Si no, por nombre o colonia.
+  const esNumCuenta = /\d/.test(q)
+  const coincide = a => {
+    const num = sinAcentos(a.cuenta?.numero_cuenta)
+    if (esNumCuenta) return num === q || num.startsWith(q + '-') || sinAcentos(a.cliente?.numero_expediente) === q
+    return sinAcentos(`${a.cliente?.nombre} ${a.cliente?.colonia}`).includes(q)
+  }
   const pvFiltrado = pvCobrador
-    .filter(a => q
-      ? sinAcentos(`${a.cliente?.nombre} ${a.cuenta?.numero_cuenta} ${a.cliente?.colonia}`).includes(q)
-      : (!filtroDia || (a.cliente?.dia_cobranza || 'sin_dia') === filtroDia))
-    .sort(ordenTarjetero)
+    .filter(a => q ? coincide(a) : (!filtroDia || (a.cliente?.dia_cobranza || 'sin_dia') === filtroDia))
+    .sort((x, y) => q
+      ? ((sinAcentos(x.cuenta?.numero_cuenta) === q ? 0 : 1) - (sinAcentos(y.cuenta?.numero_cuenta) === q ? 0 : 1)) || ordenTarjetero(x, y)
+      : ordenTarjetero(x, y))
 
   const cerrarRevision = async (r) => {
     if (!confirm(`¿Dar por terminada la supervisión de ${r.cobrador?.nombre}? Las ${r.por_visitar} cuenta(s) sin visitar quedarán canceladas.`)) return
@@ -220,6 +229,11 @@ export default function Supervision() {
                     <span className="text-green-700">✓ {r.cuadran} cuadran</span>
                     {r.anomalias > 0 && <span className="text-red-600 font-semibold">⚠ {r.anomalias} anomalías</span>}
                     {r.no_realizadas > 0 && <span className="text-amber-700">{r.no_realizadas} no localizadas</span>}
+                    {r.faltante_total > 0 && (
+                      <span className="text-red-700 font-bold">
+                        💰 Faltante: {fmt(r.faltante_total)}{r.faltante_confirmado > 0 && ` (confirmado ${fmt(r.faltante_confirmado)})`}
+                      </span>
+                    )}
                     {esAdmin && <span className="text-gray-400">· {r.supervisor?.nombre}</span>}
                     {esAdmin && (
                       <button onClick={() => cerrarRevision(r)} className="ml-auto text-gray-500 hover:text-red-600 underline">Cerrar</button>
@@ -268,12 +282,15 @@ export default function Supervision() {
           )
         }
         return (
+          <>
+          {tab !== 'por_visitar' && <ResumenFaltante lista={lista} />}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {lista.map(a => (
               <TarjetaAuditoria key={a.id_auditoria} a={a} esAdmin={esAdmin}
                 onClick={() => tab === 'por_visitar' ? setArqueoAbierto(a) : setDetalleAbierto(a.id_auditoria)} />
             ))}
           </div>
+          </>
         )
       })()}
 
@@ -295,6 +312,50 @@ export default function Supervision() {
           onListo={msg => { setModalBuscar(false); mostrarAviso(`✅ ${msg}`); cargar(true); notificarCambio() }} />
       )}
     </Layout>
+  )
+}
+
+// Suma del dinero faltante de una lista de arqueos: solo diferencias
+// positivas (la tarjeta marca menos deuda que el sistema) en anomalías
+// pendientes o confirmadas — las aclaradas ya se explicaron y no cuentan.
+function ResumenFaltante({ lista }) {
+  const conFaltante = lista.filter(a => ['anomalia', 'confirmada'].includes(a.estado) && parseFloat(a.diferencia) > 0)
+  const sinMonto = lista.filter(a => ['anomalia', 'confirmada'].includes(a.estado) && !(parseFloat(a.diferencia) > 0)).length
+  if (conFaltante.length === 0 && sinMonto === 0) return null
+  const porCobrador = {}
+  conFaltante.forEach(a => {
+    const k = a.cobrador?.nombre || '—'
+    porCobrador[k] ??= { pendiente: 0, confirmado: 0, cuentas: 0 }
+    porCobrador[k][a.estado === 'confirmada' ? 'confirmado' : 'pendiente'] += parseFloat(a.diferencia)
+    porCobrador[k].cuentas++
+  })
+  const total = conFaltante.reduce((t, a) => t + parseFloat(a.diferencia), 0)
+  const confirmado = conFaltante.filter(a => a.estado === 'confirmada').reduce((t, a) => t + parseFloat(a.diferencia), 0)
+  return (
+    <div className="bg-red-50 border border-red-300 rounded-2xl p-4 mb-4">
+      <div className="flex items-baseline justify-between gap-2 flex-wrap">
+        <p className="text-sm font-semibold text-red-800">💰 Faltante detectado en {conFaltante.length} cuenta(s)</p>
+        <p className="text-2xl font-bold text-red-700">{fmt(total)}</p>
+      </div>
+      <p className="text-xs text-red-700 mt-0.5">
+        Confirmado: <strong>{fmt(confirmado)}</strong> · Por aclarar: <strong>{fmt(total - confirmado)}</strong>
+      </p>
+      {Object.keys(porCobrador).length > 1 && (
+        <div className="mt-2 space-y-0.5">
+          {Object.entries(porCobrador).sort((x, y) => (y[1].pendiente + y[1].confirmado) - (x[1].pendiente + x[1].confirmado)).map(([nombre, v]) => (
+            <div key={nombre} className="flex justify-between text-xs text-red-800">
+              <span>{nombre} ({v.cuentas})</span>
+              <span className="font-semibold">{fmt(v.pendiente + v.confirmado)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {sinMonto > 0 && (
+        <p className="text-[11px] text-red-600 mt-2">
+          + {sinMonto} anomalía(s) sin monto calculable (abono sin registrar sin saldo de tarjeta, o el sistema marca menos deuda que la tarjeta) — revisar una por una.
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -356,7 +417,7 @@ function ListaCobradores({ cobradores, onTarjetero, onVer }) {
                 <p className="font-semibold text-gray-800">{c.nombre}</p>
                 <p className="text-xs text-gray-400">Rutas: {c.rutas_asignadas?.join(', ') || '—'} · {c.cuentas_cartera} cuentas</p>
               </div>
-              {(c.anomalias_pendientes > 0 || c.confirmadas_90d > 0) && (
+              {(c.anomalias_pendientes > 0 || c.confirmadas_90d > 0 || c.faltante_total > 0) && (
                 <span className="px-2 py-0.5 bg-red-100 text-red-700 rounded-full text-[11px] font-medium">⚠️ Revisar</span>
               )}
             </div>
@@ -365,6 +426,8 @@ function ListaCobradores({ cobradores, onTarjetero, onVer }) {
               <span className="text-gray-500">Cuadran</span><span className="text-right font-medium">{pct != null ? `${pct}%` : '—'}</span>
               <span className="text-gray-500">Anomalías pendientes</span><span className={`text-right font-medium ${c.anomalias_pendientes ? 'text-red-600' : ''}`}>{c.anomalias_pendientes}</span>
               <span className="text-gray-500">Faltantes confirmados</span><span className={`text-right font-medium ${c.confirmadas_90d ? 'text-red-600' : ''}`}>{c.confirmadas_90d}</span>
+              <span className="text-gray-500">Faltante por aclarar</span><span className={`text-right font-medium ${c.faltante_pendiente ? 'text-red-600' : ''}`}>{fmt(c.faltante_pendiente)}</span>
+              <span className="text-gray-500">Faltante confirmado</span><span className={`text-right font-bold ${c.faltante_confirmado ? 'text-red-700' : ''}`}>{fmt(c.faltante_confirmado)}</span>
               <span className="text-gray-500">Por visitar</span><span className="text-right font-medium">{c.por_visitar}</span>
               <span className="text-gray-500">Último arqueo</span><span className="text-right font-medium">{fmtFecha(c.ultima_auditoria)}</span>
             </div>
