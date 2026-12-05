@@ -659,7 +659,7 @@ function ModalArqueo({ a, esAdmin, onClose, onRegistrado, onCancelado }) {
           ? <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-sm text-amber-800">📴 Arqueo guardado sin conexión — la comparación se hará cuando se envíe.</div>
           : <ResultadoComparacion a={respuesta} />}
         {respuesta.estado !== 'no_realizada' && (
-          <AbonoSupervision a={a} saldo={respuesta._offline ? null : respuesta.saldo_sistema} />
+          <AbonoSupervision a={a} saldo={respuesta._offline ? (resultado === 'revisada' && saldoTarjeta !== '' ? parseFloat(saldoTarjeta) : null) : respuesta.saldo_sistema} />
         )}
         <button onClick={onClose} className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-medium">Listo</button>
       </Modal>
@@ -796,7 +796,15 @@ function AbonoSupervision({ a, saldo }) {
     }
     const encolar = () => {
       encolarPago({ ...payload, _meta: { cliente_nombre: a.cliente?.nombre, folio_cuenta: a.cuenta?.folio_cuenta } })
-      setHecho({ offline: true, monto: m })
+      // Comprobante provisional con el saldo que ya se conoce (sistema, o el de
+      // la tarjeta si el arqueo también quedó sin conexión).
+      setHecho({
+        offline: true, monto: m,
+        pago: saldoNum != null ? {
+          id_pago: 'PENDIENTE', fecha_pago: new Date().toISOString(), monto_pago: m,
+          saldo_anterior: saldoNum, saldo_nuevo: Math.max(0, parseFloat((saldoNum - m).toFixed(2))),
+        } : null,
+      })
     }
     if (!navigator.onLine) { encolar(); setGuardando(false); return }
     try {
@@ -827,7 +835,7 @@ function AbonoSupervision({ a, saldo }) {
         {hecho.pago && (
           <div className="flex gap-2">
             <button type="button" onClick={() => generarTicket(datosTicket()).catch(() => alert('El navegador bloqueó la ventana emergente. Habilítala para ver el comprobante.'))}
-              className="flex-1 bg-green-600 hover:bg-green-700 text-white py-1.5 rounded-lg text-xs font-medium">🖨️ Comprobante</button>
+              className="flex-1 bg-green-600 hover:bg-green-700 text-white py-1.5 rounded-lg text-xs font-medium">{hecho.offline ? '🖨️ Comprobante provisional' : '🖨️ Comprobante'}</button>
             {'share' in navigator && (
               <button type="button" onClick={() => compartirTicket(datosTicket())}
                 className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-1.5 rounded-lg text-xs font-medium">📲 Compartir / RawBT</button>
