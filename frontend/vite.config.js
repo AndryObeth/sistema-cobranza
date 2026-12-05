@@ -144,6 +144,18 @@ export default defineConfig({
               cacheableResponse: { statuses: [0, 200] },
             },
           },
+          {
+            // Arqueos por visitar del supervisor (Supervisión) — para poder
+            // abrir la lista en campo sin señal. El detalle con foto no se cachea.
+            urlPattern: ({ url }) => /\/api\/auditorias(\/cobradores|\/revisiones)?$/.test(url.pathname),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'api-auditorias',
+              networkTimeoutSeconds: 10,
+              expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 3 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
         ],
       },
     }),

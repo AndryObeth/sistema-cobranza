@@ -227,12 +227,14 @@ router.get('/cobrador/historial/:id_cobrador', auth, async (req, res) => {
   }
 })
 
-// 3b. PUT /api/cortes/cobrador/:id/aprobar — admin/supervisor aprueba un corte
+// 3b. PUT /api/cortes/cobrador/:id/aprobar — el admin aprueba un corte
 // que el cobrador dejó "en_revision". Puede ajustar total_depositado y notas.
 router.put('/cobrador/:id/aprobar', auth, async (req, res) => {
   try {
-    if (!['administrador', 'supervisor_cobranza'].includes(req.usuario.rol)) {
-      return res.status(403).json({ error: 'Solo admin/supervisor puede aprobar cortes' })
+    // Solo el admin: el supervisor ahora audita a los cobradores (arqueos),
+    // no debe poder dar por bueno el mismo dinero que revisa.
+    if (req.usuario.rol !== 'administrador') {
+      return res.status(403).json({ error: 'Solo el administrador puede aprobar cortes' })
     }
     const id = parseInt(req.params.id)
     const corte = await prisma.corteCobrador.findUnique({ where: { id_corte_cobrador: id } })
@@ -257,12 +259,12 @@ router.put('/cobrador/:id/aprobar', auth, async (req, res) => {
   }
 })
 
-// 3c. DELETE /api/cortes/cobrador/:id — admin/supervisor reabre (borra) un corte.
+// 3c. DELETE /api/cortes/cobrador/:id — el admin reabre (borra) un corte.
 // Los pagos quedan libres para incluirse en otro corte. No se puede si ya está "pagado".
 router.delete('/cobrador/:id', auth, async (req, res) => {
   try {
-    if (!['administrador', 'supervisor_cobranza'].includes(req.usuario.rol)) {
-      return res.status(403).json({ error: 'Solo admin/supervisor puede reabrir cortes' })
+    if (req.usuario.rol !== 'administrador') {
+      return res.status(403).json({ error: 'Solo el administrador puede reabrir cortes' })
     }
     const id = parseInt(req.params.id)
     const corte = await prisma.corteCobrador.findUnique({ where: { id_corte_cobrador: id } })

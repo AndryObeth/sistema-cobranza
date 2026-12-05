@@ -2938,13 +2938,15 @@ export default function Cobranza() {
                       Fusionar cuentas
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={abrirCancelar}
-                    className="text-xs bg-red-50 text-red-600 border border-red-200 px-3 py-1.5 rounded-lg font-medium active:bg-red-100"
-                  >
-                    Cancelar cuenta
-                  </button>
+                  {usuario?.rol === 'administrador' && (
+                    <button
+                      type="button"
+                      onClick={abrirCancelar}
+                      className="text-xs bg-red-50 text-red-600 border border-red-200 px-3 py-1.5 rounded-lg font-medium active:bg-red-100"
+                    >
+                      Cancelar cuenta
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -4091,7 +4093,7 @@ export default function Cobranza() {
                     {badgeCumplimiento(cuentaDetalle)}
                   </div>
 
-                  {['administrador', 'supervisor_cobranza'].includes(usuario?.rol) && !['liquidada', 'cancelada'].includes(cuentaDetalle.estado_cuenta) && (
+                  {usuario?.rol === 'administrador' && !['liquidada', 'cancelada'].includes(cuentaDetalle.estado_cuenta) && (
                     <div className="mt-3">
                       {!mostrarDescuento ? (
                         <button

@@ -19,9 +19,11 @@ function saveQueue(queue) {
     // Sin espacio en localStorage (típicamente por una foto de comprobante
     // grande). Se sueltan las imágenes de la cola para no perder los pagos:
     // el pago/visita se sincroniza igual, solo sin comprobante adjunto.
-    const sinImagenes = queue.map(op =>
-      op?.datos?.comprobante_base64 ? { ...op, datos: { ...op.datos, comprobante_base64: undefined, _comprobante_descartado: true } } : op
-    )
+    const sinImagenes = queue.map(op => {
+      if (op?.datos?.comprobante_base64) return { ...op, datos: { ...op.datos, comprobante_base64: undefined, _comprobante_descartado: true } }
+      if (op?.datos?.payload?.foto_tarjeta) return { ...op, datos: { ...op.datos, payload: { ...op.datos.payload, foto_tarjeta: undefined }, _foto_descartada: true } }
+      return op
+    })
     localStorage.setItem(QUEUE_KEY, JSON.stringify(sinImagenes))
   }
   window.dispatchEvent(new Event('offline-queue-changed'))
@@ -184,6 +186,22 @@ export function encolarVerificacion(datos) {
   return operacion
 }
 
+// Arqueo de tarjeta (Supervisión). Lleva idempotency_key en el payload.
+export function encolarArqueo(datos) {
+  const queue = getQueue()
+  const operacion = {
+    id:           crypto.randomUUID(),
+    tipo:         'PUT_ARQUEO',
+    datos, // { id_auditoria, payload }
+    timestamp:    Date.now(),
+    sincronizado: false,
+    error:        null,
+  }
+  queue.push(operacion)
+  saveQueue(queue)
+  return operacion
+}
+
 // ── Sincronizar la cola completa ──────────────────────────────────────────────
 
 // Envía UNA operación de la cola. Devuelve { sincronizado, error, errorEsDeRed }.
@@ -213,6 +231,8 @@ async function enviarOperacion(op) {
     } else if (op.tipo === 'POST_VERIFICACION') {
       const { id_cuenta, accion, aprobar, notas } = op.datos
       await api.post(`/cuentas/${id_cuenta}/verificacion/${accion}`, { aprobar, notas }, { timeout: 20000 })
+    } else if (op.tipo === 'PUT_ARQUEO') {
+      await api.put(`/auditorias/${op.datos.id_auditoria}/registrar`, op.datos.payload, { timeout: 30000 })
     } else if (op.tipo === 'POST_LIQUIDACION_ANTICIPADA') {
       const { id_cuenta, idempotency_key, origen_pago } = op.datos
       await api.post(`/cuentas/${id_cuenta}/liquidar-anticipado`, { idempotency_key, origen_pago }, { timeout: 20000 })

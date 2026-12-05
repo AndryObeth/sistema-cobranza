@@ -7,7 +7,10 @@ const app = express()
 // la IP real del cliente desde X-Forwarded-For (necesario para el rate limit de login).
 app.set('trust proxy', 1)
 app.use(cors())
-app.use(express.json())
+// Límite por defecto de Express es 100kb — una foto comprimida en base64
+// (comprobante de depósito, tarjeta del arqueo) puede pasarlo y se rechazaba
+// con 413 antes de llegar a la ruta.
+app.use(express.json({ limit: '5mb' }))
 
 // Rutas
 app.use('/api/auth',      require('./routes/auth'))
@@ -23,6 +26,7 @@ app.use('/api/cuentas',  require('./routes/cuentas'))
 app.use('/api/uploads',     require('./routes/uploads'))
 app.use('/api/lista-negra', require('./routes/listaNegra'))
 app.use('/api/mayoristas', require('./routes/mayoristas'))
+app.use('/api/auditorias', require('./routes/auditorias'))
 
 app.get('/', (req, res) => {
   res.json({ mensaje: 'Sistema cobranza activo ✅' })

@@ -123,13 +123,22 @@ El middleware `auth.js` solo usa el JWT para probar identidad (`decoded.id`); en
 | GET | `/api/cortes/cobrador/resumen/:id_cobrador?fecha_inicio&fecha_fin` | Sin parámetros = semana actual (lun-dom, calculada en horario México); con parámetros = rango libre |
 | GET/POST | `/api/visitas` | Seguimientos y visitas programadas. POST acepta `idempotency_key` opcional |
 | POST/GET | `/api/uploads/fachada/:id` | Foto de fachada en base64 |
+| GET | `/api/auditorias?vista=por_visitar\|anomalias\|historial` | Arqueos. Supervisor ve solo los suyos; admin todos. Sin foto ni saldo en listas |
+| GET | `/api/auditorias/conteo`, `/api/auditorias/cobradores` | Badge del menú / resumen por cobrador |
+| POST | `/api/auditorias/tarjetero` | `{ id_cobrador }` agrega TODO el tarjetero del cobrador como `por_visitar` (un `id_lote` por supervisión) |
+| GET | `/api/auditorias/revisiones` | Avance de cada supervisión con pendientes (total, revisadas, cuadran, anomalías) |
+| PUT | `/api/auditorias/revisiones/:id_lote/cerrar` | Solo admin: termina la supervisión, lo no visitado queda `cancelada` |
+| GET/POST | `/api/auditorias/buscar?q=`, `/api/auditorias` | Agregar una cuenta específica (origen manual) |
+| GET | `/api/auditorias/:id` | Detalle con foto y últimos 20 pagos (pagos solo si ya se realizó) |
+| PUT | `/api/auditorias/:id/registrar` | Captura en campo; servidor compara. Acepta `idempotency_key` |
+| PUT | `/api/auditorias/:id/resolver`, `/:id/cancelar` | Solo admin |
 
 ## Roles y Acceso
 
 | Rol | Acceso |
 |---|---|
 | `administrador` | Todo |
-| `supervisor_cobranza` | Igual que administrador, pero redirige a `/cobranza` al login y aparece en cortes como cobrador |
+| `supervisor_cobranza` | Cobranza, Agenda, Mapa, Lista Negra (lectura), Cortes, **Primera visita** (primer filtro de cuentas nuevas) y **Supervisión** (arqueos a cobradores). Redirige a `/cobranza` al login. Solo ve cartera/agenda de sus `rutas_asignadas`; solo puede cobrar en cuentas pendientes de verificación. **No puede** cancelar cuentas, aplicar descuentos ni aprobar/reabrir cortes (solo admin, bloqueado en backend) |
 | `secretaria` | Clientes, Productos, Ventas |
 | `vendedor` | Clientes, Productos, Ventas |
 | `cobrador` | Cobranza, Visitas, Mapa (filtrado por `rutas_asignadas`) |
@@ -173,6 +182,15 @@ Cobradores y jefe_camioneta reciben datos filtrados por `rutas_asignadas` (array
 - `nivel_reestructura` registra cuántas veces se reestructuró la cuenta
 - `beneficio_vigente` = false si el cliente no cumple condiciones de plan
 
+### Supervisión — arqueo de tarjeta (`/supervision`, modelo `AuditoriaCuenta`)
+- Objetivo: detectar cobradores que cobran y no registran (o registran tarde / de menos). El cliente tiene una **tarjeta física** de abonos; el supervisor la revisa en su domicilio.
+- **Supervisión de tarjetero completo** (`POST /auditorias/tarjetero`): el supervisor elige un cobrador y durante la semana recorre **todas** sus cuentas (no una muestra). Se crean todas como `por_visitar` con el mismo `id_lote` (las que ya estaban pendientes no se duplican). La lista se ordena por `dia_cobranza` → colonia → nombre, con filtro por día (default: hoy) y búsqueda; arriba una barra de avance por supervisión. Las señales de riesgo (sin pagos en 21+ días, 2+ visitas sin cobro en 30 días, atraso, casi liquidada) se guardan en `motivos_seleccion` solo como aviso "poner atención". Además se puede agregar una cuenta suelta (`origen: manual`).
+- **Rutas compartidas** (ej. D/F/G entre varios cobradores): la cuenta se atribuye a quien registró su **último cobro** (`ultimoCobradorPorCuenta()`), no solo a quien tiene la ruta.
+- **Captura a ciegas**: el formulario no muestra el saldo del sistema. Se captura resultado (`revisada` / `sin_tarjeta` / `no_localizado`), saldo de la tarjeta, último abono (fecha y monto), si el cliente reporta pagos no reflejados, foto de la tarjeta y GPS del celular.
+- **Comparación (backend)**: saldo del sistema *al momento de la visita* = `saldo_actual` + lo que bajaron los pagos con `created_at` posterior a la visita (así un abono registrado justo después de que pasó el supervisor igual se detecta; se guardan como `pagos_posteriores`). Anomalía si `|saldo_sistema − saldo_tarjeta| ≥ $1`, si la tarjeta tiene un abono más reciente que el último pago registrado, o si el cliente reporta inconsistencia.
+- Estados: `por_visitar → sin_anomalia | anomalia | no_realizada`; `anomalia → aclarada | confirmada` (solo admin, con nota); `por_visitar → cancelada` (solo admin).
+- Funciona sin señal: lista cacheada (`api-auditorias`) y el registro entra a la cola offline (`PUT_ARQUEO`).
+
 ### Comentarios de cobranza
 - El campo `Pago.observaciones` (texto libre que deja el cobrador al registrar un pago) tiene un flag `observacion_leida` (default `false`). Admin/supervisor lo ven en el Dashboard (panel "Comentarios de cobranza") y en el badge del menú lateral, para enterarse sin depender de que el cobrador avise aparte.
 - Los pagos históricos previos a esta función se marcaron `observacion_leida = true` en la migración (no generan backlog falso al activarla).
@@ -183,7 +201,7 @@ Cobradores y jefe_camioneta reciben datos filtrados por `rutas_asignadas` (array
 - La misma `VITE_GOOGLE_MAPS_KEY` sirve para el mapa, geocodificación y Plus Codes
 
 ### PWA Offline
-- Cachea: `/api/pagos/todas-cuentas`, `/api/clientes`, `/api/pagos/cuenta/:id`, `/api/ventas`, `/api/visitas/cuenta/:id`, `/api/visitas` (agenda)
+- Cachea: `/api/pagos/todas-cuentas`, `/api/clientes`, `/api/pagos/cuenta/:id`, `/api/ventas`, `/api/visitas/cuenta/:id`, `/api/visitas` (agenda), `/api/cuentas/verificacion/*`, `/api/auditorias` (lista de arqueos)
 - Strategy: `NetworkFirst` con timeout de 5s, fallback a caché
 - Crítico para cobradores que trabajan sin conexión estable
 - Cola de escritura offline (`frontend/src/utils/offlineQueue.js`): pagos, visitas, cambios de día de cobranza, ubicaciones y liquidación anticipada se guardan en `localStorage` cuando falla la red (`navigator.onLine === false` o timeout/error sin `err.response`) y se reintentan solos al reconectar o cada 60s. Distingue error de red (`errorEsDeRed: true`, se reintenta en silencio) de rechazo real del servidor (`errorEsDeRed: false`, se muestra al usuario para revisión manual).
@@ -217,7 +235,9 @@ Scripts `.cjs` en `backend/` para correcciones puntuales de BD. Se ejecutan con 
 - Foto de fachada de clientes (base64 en BD)
 - Listado de cuentas con exportación CSV
 - Ordenamiento en listado de cuentas
-- Rol `supervisor_cobranza` implementado (migración aplicada en BD)
+- Rol `supervisor_cobranza` implementado (migración aplicada en BD); reenfocado a supervisar cobradores: ya no cancela cuentas, ni da descuentos, ni aprueba/reabre cortes
+- Supervisión de cobradores con arqueo de tarjeta (migración `20261205180000_auditoria_cuentas`) — ver sección "Supervisión"
+- Límite de body JSON subido a 5mb en `index.js` (el default de 100kb podía rechazar fotos base64 de comprobantes/tarjetas)
 - Filtros y ordenamiento en Cobranza (municipio, colonia, nombre, saldo, estado)
 - Modo cobranza con checklist de clientes visitados (in-memory, sin persistencia)
 - Consulta de cobros por fecha en Dashboard (admin/supervisor/secretaria)

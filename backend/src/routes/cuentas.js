@@ -741,7 +741,8 @@ router.post('/:id/anexar', auth, async (req, res) => {
 
 router.post('/:id/descuento', auth, async (req, res) => {
   try {
-    if (!['administrador', 'supervisor_cobranza'].includes(req.usuario.rol)) {
+    // El supervisor audita cuentas (arqueos) — no debe poder mover saldos.
+    if (req.usuario.rol !== 'administrador') {
       return res.status(403).json({ error: 'Solo el administrador puede aplicar descuentos' })
     }
 
@@ -929,7 +930,7 @@ const MOTIVOS_CANCELACION = [
 
 router.post('/:id/cancelar', auth, async (req, res) => {
   try {
-    if (!['administrador', 'supervisor_cobranza'].includes(req.usuario.rol)) {
+    if (req.usuario.rol !== 'administrador') {
       return res.status(403).json({ error: 'Solo el administrador puede cancelar cuentas' })
     }
 

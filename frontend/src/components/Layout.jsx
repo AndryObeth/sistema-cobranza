@@ -4,10 +4,11 @@ import { useAuth } from '../context/AuthContext'
 import { queueCount, queueErrorCount, sincronizarCola } from '../utils/offlineQueue'
 import api from '../api'
 
-// El supervisor_cobranza ve exactamente lo mismo que un cobrador (Cobranza,
-// Agenda, Mapa, Lista Negra, Cortes) más el apartado de Primera visita —
-// ya no tiene el resto del acceso de administrador (Dashboard, Clientes,
-// Productos, Ventas, Listado, Usuarios).
+// El supervisor_cobranza ve lo mismo que un cobrador (Cobranza, Agenda,
+// Mapa, Lista Negra, Cortes) más Primera visita y Supervisión (arqueos de
+// tarjeta a los cobradores) — no tiene el resto del acceso de administrador
+// (Dashboard, Clientes, Productos, Ventas, Listado, Usuarios) ni puede
+// cancelar cuentas, dar descuentos o aprobar cortes.
 const menu = [
   { path: '/',          label: 'Dashboard',  icono: '📊', roles: ['administrador'] },
   { path: '/clientes',  label: 'Clientes',   icono: '👥', roles: ['administrador', 'secretaria', 'vendedor', 'jefe_camioneta'] },
@@ -18,6 +19,7 @@ const menu = [
   { path: '/mapa',      label: 'Mapa',       icono: '🗺️',  roles: ['cobrador', 'jefe_camioneta', 'administrador', 'supervisor_cobranza'] },
   { path: '/listado',   label: 'Listado',    icono: '📋', roles: ['administrador'] },
   { path: '/primera-visita', label: 'Primera visita', icono: '🔍', roles: ['administrador', 'supervisor_cobranza'] },
+  { path: '/supervision', label: 'Supervisión', icono: '🕵️', roles: ['administrador', 'supervisor_cobranza'] },
   { path: '/lista-negra', label: 'Lista Negra', icono: '⛔', roles: null },
   { path: '/cortes',      label: 'Cortes',      icono: '✂️',  roles: ['administrador', 'supervisor_cobranza', 'cobrador'] },
   { path: '/usuarios',    label: 'Usuarios',    icono: '👤', roles: ['administrador'] },
@@ -39,6 +41,7 @@ export default function Layout({ children }) {
   const [toast, setToast]           = useState(null)
   const [comentariosNoLeidos, setComentariosNoLeidos] = useState(0)
   const [pendientesVerificacion, setPendientesVerificacion] = useState(0)
+  const [pendientesSupervision, setPendientesSupervision] = useState(0)
   const [sincProgreso, setSincProgreso] = useState(null) // { hecho, total } | null
 
   const mostrarToast = (mensaje, tipo = 'info') => {
@@ -52,7 +55,7 @@ export default function Layout({ children }) {
   const CACHES_DE_DATOS = [
     'api-cuentas', 'api-clientes', 'api-cuenta-detalle', 'api-ventas',
     'api-visitas-cuenta', 'api-visitas-agenda', 'api-ubicaciones-cliente',
-    'api-verificacion',
+    'api-verificacion', 'api-auditorias',
   ]
 
   // Después de sincronizar la cola offline, el caché NetworkFirst de estas
@@ -192,6 +195,26 @@ export default function Layout({ children }) {
     return () => {
       clearInterval(intervalo)
       window.removeEventListener('verificacion-actualizada', consultarPendientes)
+    }
+  }, [usuario?.rol])
+
+  // Supervisión: arqueos por visitar (supervisor) + anomalías sin resolver (admin)
+  useEffect(() => {
+    if (!['administrador', 'supervisor_cobranza'].includes(usuario?.rol)) return
+
+    const consultar = () => {
+      api.get('/auditorias/conteo').then(r => {
+        setPendientesSupervision((r.data.por_visitar || 0) + (r.data.anomalias || 0))
+      }).catch(() => {})
+    }
+
+    consultar()
+    const intervalo = setInterval(consultar, 60000)
+    window.addEventListener('auditorias-actualizadas', consultar)
+
+    return () => {
+      clearInterval(intervalo)
+      window.removeEventListener('auditorias-actualizadas', consultar)
     }
   }, [usuario?.rol])
 
@@ -343,6 +366,11 @@ export default function Layout({ children }) {
                     {pendientesVerificacion > 9 ? '9+' : pendientesVerificacion}
                   </span>
                 )}
+                {item.path === '/supervision' && pendientesSupervision > 0 && (
+                  <span className="absolute -top-1.5 -right-2 bg-red-500 text-white text-[9px] leading-none min-w-[14px] h-[14px] rounded-full flex items-center justify-center px-0.5">
+                    {pendientesSupervision > 9 ? '9+' : pendientesSupervision}
+                  </span>
+                )}
               </span>
               {!colapsado && (
                 <span className="flex items-center gap-1.5">
@@ -355,6 +383,11 @@ export default function Layout({ children }) {
                   {item.path === '/primera-visita' && pendientesVerificacion > 0 && (
                     <span className="bg-amber-500 text-white text-[10px] leading-none min-w-[16px] h-[16px] rounded-full flex items-center justify-center px-1">
                       {pendientesVerificacion > 9 ? '9+' : pendientesVerificacion}
+                    </span>
+                  )}
+                  {item.path === '/supervision' && pendientesSupervision > 0 && (
+                    <span className="bg-red-500 text-white text-[10px] leading-none min-w-[16px] h-[16px] rounded-full flex items-center justify-center px-1">
+                      {pendientesSupervision > 9 ? '9+' : pendientesSupervision}
                     </span>
                   )}
                 </span>

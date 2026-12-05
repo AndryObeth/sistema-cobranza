@@ -288,7 +288,9 @@ function TabCobrador({ usuario }) {
   }
 
   const esCobradorPuro = usuario?.rol === 'cobrador'
-  const puedeGestionar = ['administrador', 'supervisor_cobranza'].includes(usuario?.rol)
+  // Aprobar/reabrir cortes es solo del admin — el supervisor audita a los
+  // cobradores y no debe dar por bueno el mismo dinero que revisa.
+  const puedeGestionar = usuario?.rol === 'administrador'
   // Para las etiquetas ("mi corte" vs "corte de cobrador"): true tanto para
   // un cobrador puro como para un admin/supervisor que se seleccionó a sí
   // mismo en la lista (ej. admin con rutas asignadas haciendo su propio corte).

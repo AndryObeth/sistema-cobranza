@@ -46,6 +46,9 @@ model Usuario {
   utilidades_contado    UtilidadContado[]
   cuentas_visitadas     Cuenta[]             @relation("SupervisorVisitaCuenta")
   cuentas_aprobadas     Cuenta[]             @relation("AdminAprobacionCuenta")
+  auditorias_como_cobrador   AuditoriaCuenta[] @relation("AuditoriaCobrador")
+  auditorias_como_supervisor AuditoriaCuenta[] @relation("AuditoriaSupervisor")
+  auditorias_resueltas       AuditoriaCuenta[] @relation("AuditoriaResolvio")
 
   @@map("usuarios")
 }
@@ -94,6 +97,7 @@ model Cliente {
   seguimientos   SeguimientoCliente[]
   ubicaciones    UbicacionCliente[]
   cambios        CambioCliente[]
+  auditorias     AuditoriaCuenta[]
 
   @@map("clientes")
 }
@@ -346,6 +350,7 @@ model Cuenta {
   venta             Venta    @relation(fields: [id_venta], references: [id_venta])
   cliente           Cliente  @relation(fields: [id_cliente], references: [id_cliente])
   pagos             Pago[]
+  auditorias        AuditoriaCuenta[]
   supervisor_visita Usuario? @relation("SupervisorVisitaCuenta", fields: [id_supervisor_visita], references: [id_usuario])
   admin_aprobacion  Usuario? @relation("AdminAprobacionCuenta", fields: [id_admin_aprobacion], references: [id_usuario])
 
@@ -748,4 +753,87 @@ model MovimientoMayorista {
   mayorista      Mayorista @relation(fields: [id_mayorista], references: [id_mayorista])
 
   @@map("movimientos_mayoristas")
+}
+
+// ─────────────────────────────────────────
+// 20. AUDITORÍA DE CUENTAS (arqueo de tarjeta)
+// ─────────────────────────────────────────
+// El supervisor recorre el tarjetero completo de un cobrador (una semana) y
+// en cada domicilio captura lo que marca la TARJETA FÍSICA
+// de abonos (saldo, último abono) sin ver lo que dice el sistema; el backend
+// lo compara contra los pagos registrados al momento de la visita. Si no
+// cuadra queda como "anomalia" para que el admin la aclare o la confirme.
+// Detecta el robo que ningún reporte ve: cobrar y no registrar.
+model AuditoriaCuenta {
+  id_auditoria      Int      @id @default(autoincrement())
+  id_cuenta         Int
+  id_cliente        Int
+  id_cobrador       Int      // cobrador auditado (dueño de la ruta)
+  id_supervisor     Int      // quien generó/realiza el arqueo
+  origen            OrigenAuditoria @default(tarjetero)
+  id_lote           String?  // una supervisión de tarjetero completo (mismo valor para todas sus cuentas)
+  motivos_seleccion String[] @default([])
+  estado            EstadoAuditoria @default(por_visitar)
+  fecha_asignacion  DateTime @default(now())
+
+  // Captura en campo (lo que dice la tarjeta / el cliente)
+  fecha_auditoria             DateTime?
+  resultado                   ResultadoAuditoria?
+  saldo_tarjeta               Decimal?  @db.Decimal(10, 2)
+  fecha_ultimo_abono_tarjeta  DateTime?
+  monto_ultimo_abono_tarjeta  Decimal?  @db.Decimal(10, 2)
+  cliente_reporta_inconsistencia Boolean @default(false)
+  comentario                  String?
+  foto_tarjeta                String?   // data URI base64
+  latitud                     Float?
+  longitud                    Float?
+
+  // Comparación calculada por el servidor al registrar
+  saldo_sistema               Decimal?  @db.Decimal(10, 2)
+  diferencia                  Decimal?  @db.Decimal(10, 2) // saldo_sistema - saldo_tarjeta
+  ultimo_pago_sistema_fecha   DateTime?
+  ultimo_pago_sistema_monto   Decimal?  @db.Decimal(10, 2)
+  abono_no_registrado         Boolean   @default(false)
+  pagos_posteriores           Int       @default(0)      // pagos capturados después de la visita
+  monto_pagos_posteriores     Decimal   @default(0) @db.Decimal(10, 2)
+
+  // Resolución (solo admin)
+  nota_resolucion   String?
+  id_resolvio       Int?
+  fecha_resolucion  DateTime?
+
+  idempotency_key   String?  @unique
+
+  cuenta     Cuenta   @relation(fields: [id_cuenta], references: [id_cuenta])
+  cliente    Cliente  @relation(fields: [id_cliente], references: [id_cliente])
+  cobrador   Usuario  @relation("AuditoriaCobrador", fields: [id_cobrador], references: [id_usuario])
+  supervisor Usuario  @relation("AuditoriaSupervisor", fields: [id_supervisor], references: [id_usuario])
+  resolvio   Usuario? @relation("AuditoriaResolvio", fields: [id_resolvio], references: [id_usuario])
+
+  @@index([estado])
+  @@index([id_cuenta])
+  @@index([id_cobrador])
+  @@index([id_lote])
+  @@map("auditorias_cuenta")
+}
+
+enum OrigenAuditoria {
+  tarjetero  // supervisión del tarjetero completo de un cobrador
+  manual     // cuenta específica agregada a mano
+}
+
+enum EstadoAuditoria {
+  por_visitar
+  sin_anomalia
+  anomalia
+  aclarada
+  confirmada
+  no_realizada
+  cancelada
+}
+
+enum ResultadoAuditoria {
+  revisada        // vio la tarjeta
+  sin_tarjeta     // el cliente no tiene/perdió la tarjeta (se captura lo que dice)
+  no_localizado   // no se pudo hacer el arqueo
 }
