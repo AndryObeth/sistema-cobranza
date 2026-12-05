@@ -108,7 +108,7 @@ El middleware `auth.js` solo usa el JWT para probar identidad (`decoded.id`); en
 | GET | `/api/pagos/cuenta/:id` | Detalle con últimos 10 pagos |
 | GET | `/api/pagos/todas-cuentas` | Filtrado por rutas si es cobrador |
 | GET | `/api/pagos/por-fecha?fecha=YYYY-MM-DD` | Cobros del día agrupados por cobrador (admin/supervisor/secretaria) |
-| POST | `/api/pagos` | Registrar pago, actualiza saldo y comisiones. Acepta `idempotency_key` opcional (ver Confiabilidad offline) |
+| POST | `/api/pagos` | Registrar pago, actualiza saldo y comisiones. Acepta `idempotency_key` opcional (ver Confiabilidad offline) e `id_auditoria` (abono cobrado por el supervisor en un arqueo, ver Supervisión) |
 | GET | `/api/pagos/comentarios` | Pagos con `observaciones` no leídas, admin/supervisor (para el panel de Dashboard) |
 | PUT | `/api/pagos/:id/marcar-leido` | Marca un comentario de pago como leído |
 | PUT | `/api/pagos/comentarios/marcar-todos-leidos` | Marca todos los comentarios pendientes como leídos |
@@ -138,7 +138,7 @@ El middleware `auth.js` solo usa el JWT para probar identidad (`decoded.id`); en
 | Rol | Acceso |
 |---|---|
 | `administrador` | Todo |
-| `supervisor_cobranza` | Cobranza, Agenda, Mapa, Lista Negra (lectura), Cortes, **Primera visita** (primer filtro de cuentas nuevas) y **Supervisión** (arqueos a cobradores). Redirige a `/cobranza` al login. Solo ve cartera/agenda de sus `rutas_asignadas`; solo puede cobrar en cuentas pendientes de verificación. **No puede** cancelar cuentas, aplicar descuentos ni aprobar/reabrir cortes (solo admin, bloqueado en backend) |
+| `supervisor_cobranza` | Cobranza, Agenda, Mapa, Lista Negra (lectura), Cortes, **Primera visita** (primer filtro de cuentas nuevas) y **Supervisión** (arqueos a cobradores). Redirige a `/cobranza` al login. Solo ve cartera/agenda de sus `rutas_asignadas`; solo puede cobrar en cuentas pendientes de verificación o el abono que da el cliente durante un arqueo. **No puede** cancelar cuentas, aplicar descuentos ni aprobar/reabrir cortes (solo admin, bloqueado en backend) |
 | `secretaria` | Clientes, Productos, Ventas |
 | `vendedor` | Clientes, Productos, Ventas |
 | `cobrador` | Cobranza, Visitas, Mapa (filtrado por `rutas_asignadas`) |
@@ -190,6 +190,7 @@ Cobradores y jefe_camioneta reciben datos filtrados por `rutas_asignadas` (array
 - **Comparación (backend)**: saldo del sistema *al momento de la visita* = `saldo_actual` + lo que bajaron los pagos con `created_at` posterior a la visita (así un abono registrado justo después de que pasó el supervisor igual se detecta; se guardan como `pagos_posteriores`). Anomalía si `|saldo_sistema − saldo_tarjeta| ≥ $1`, si la tarjeta tiene un abono más reciente que el último pago registrado, o si el cliente reporta inconsistencia.
 - **Faltante acumulado**: suma de diferencias **positivas** (tarjeta con menos deuda que el sistema) en anomalías pendientes + confirmadas; las aclaradas y las diferencias negativas no suman. Se muestra en la barra de avance de cada supervisión, en un recuadro arriba de Anomalías/Historial (desglosado por cobrador) y en la tarjeta de cada cobrador (`faltante_pendiente`, `faltante_confirmado`, `faltante_total`).
 - Búsqueda en la lista: si lo escrito tiene números se busca como número de cuenta exacto o sin letra ("80" → "80-E"), nunca por contener el texto ("80-E" no trae "480-E"); la cuenta exacta sale primero.
+- **Abono en supervisión**: si el cliente quiere abonar, el supervisor primero guarda el arqueo y después usa "💵 El cliente quiere abonar". Es un `POST /pagos` con `id_auditoria`: el backend solo lo acepta si el arqueo es de ese supervisor y de esa cuenta, ya se capturó (no `por_visitar`/`no_realizada`/`cancelada`), tiene menos de 7 días y es el único abono de ese arqueo. Es la única excepción al bloqueo de cobro del supervisor en cuentas aprobadas. El pago queda a nombre del supervisor, con su comisión del 12% y en su corte, y con `Pago.id_auditoria` (migración `20261205200000_pago_en_supervision`). Como se crea después de la visita, la comparación ya lo descuenta. `ultimoCobradorPorCuenta()` lo ignora para no "quitarle" la cuenta al cobrador, y en el detalle del arqueo sale como "💵 en supervisión", no como registro tardío. Sin señal, el arqueo se encola con `id_cuenta` para que la cola lo suba antes que el abono.
 - Estados: `por_visitar → sin_anomalia | anomalia | no_realizada`; `anomalia → aclarada | confirmada` (solo admin, con nota); `por_visitar → cancelada` (solo admin).
 - Funciona sin señal: lista cacheada (`api-auditorias`) y el registro entra a la cola offline (`PUT_ARQUEO`).
 

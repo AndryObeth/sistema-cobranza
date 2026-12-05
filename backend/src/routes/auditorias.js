@@ -52,7 +52,8 @@ function whereCartera(cobrador) {
 async function ultimoCobradorPorCuenta(ids) {
   if (ids.length === 0) return {}
   const pagos = await prisma.pago.findMany({
-    where: { id_cuenta: { in: ids }, tipo_pago: { notIn: ['descuento', 'enganche_inicial'] } },
+    // Sin los abonos que cobró un supervisor en un arqueo: no lo hacen "dueño" de la cuenta.
+    where: { id_cuenta: { in: ids }, tipo_pago: { notIn: ['descuento', 'enganche_inicial'] }, id_auditoria: null },
     distinct: ['id_cuenta'],
     orderBy: [{ id_cuenta: 'asc' }, { fecha_pago: 'desc' }],
     select: { id_cuenta: true, id_cobrador: true },
@@ -402,7 +403,7 @@ router.get('/:id', auth, async (req, res) => {
         take: 20,
         select: {
           id_pago: true, fecha_pago: true, created_at: true, monto_pago: true, tipo_pago: true,
-          saldo_anterior: true, saldo_nuevo: true, observaciones: true,
+          saldo_anterior: true, saldo_nuevo: true, observaciones: true, id_auditoria: true,
           cobrador: { select: { nombre: true } },
         },
       })

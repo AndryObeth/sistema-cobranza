@@ -312,14 +312,17 @@ router.put('/cuenta/:id/frecuencia', auth, async (req, res) => {
 // POST /api/pagos — registrar pago
 router.post('/', auth, async (req, res) => {
   try {
-    const { id_cuenta, monto_pago, tipo_pago, origen_pago, observaciones, fecha_pago, idempotency_key, metodo_pago, comprobante_base64, id_cobrador: id_cobrador_body } = req.body
+    const { id_cuenta, monto_pago, tipo_pago, origen_pago, observaciones, fecha_pago, idempotency_key, metodo_pago, comprobante_base64, id_cobrador: id_cobrador_body, id_auditoria: id_auditoria_body } = req.body
     const metodo = metodo_pago === 'deposito' ? 'deposito' : 'efectivo'
     const esAdmin = ['administrador', 'supervisor_cobranza'].includes(req.usuario.rol)
-    const fechaPago = esAdmin && fecha_pago ? new Date(fecha_pago + 'T12:00:00') : new Date()
+    // Abono cobrado durante un arqueo de Supervisión: siempre con fecha de hoy y
+    // a nombre de quien lo cobra (el supervisor), que se lleva la comisión.
+    const id_auditoria = id_auditoria_body ? parseInt(id_auditoria_body) : null
+    const fechaPago = esAdmin && fecha_pago && !id_auditoria ? new Date(fecha_pago + 'T12:00:00') : new Date()
     // Captura de pagos históricos: el admin/supervisor puede atribuir el pago
     // al cobrador que en realidad lo cobró (para que su comisión y su corte
     // salgan correctos), en vez de quedar a nombre de quien lo está tecleando.
-    const id_cobrador = esAdmin && id_cobrador_body ? parseInt(id_cobrador_body) : req.usuario.id
+    const id_cobrador = esAdmin && id_cobrador_body && !id_auditoria ? parseInt(id_cobrador_body) : req.usuario.id
 
     // Idempotencia: con señal intermitente, el pago puede llegar y guardarse
     // en el servidor pero la respuesta se pierde antes de llegar al cobrador;
@@ -370,7 +373,25 @@ router.post('/', auth, async (req, res) => {
     // pasaron verificación y son del cobrador asignado. Esto no depende de
     // qué pantalla lo llame ni de si tiene rutas asignadas: se bloquea aquí
     // para que no haya forma de saltárselo.
-    if (req.usuario.rol === 'supervisor_cobranza' && cuenta.estado_verificacion === 'aprobada') {
+    // Excepción: el abono que el cliente da durante un arqueo de tarjeta. Solo
+    // vale si ese arqueo es de este supervisor, de esta cuenta y YA se capturó
+    // la tarjeta (así el abono nunca altera lo que se comparó); uno por arqueo.
+    if (id_auditoria) {
+      const a = await prisma.auditoriaCuenta.findUnique({
+        where: { id_auditoria },
+        select: { id_cuenta: true, id_supervisor: true, estado: true, resultado: true, fecha_auditoria: true },
+      })
+      if (!a || a.id_cuenta !== cuenta.id_cuenta) return res.status(400).json({ error: 'El arqueo no corresponde a esta cuenta' })
+      if (req.usuario.rol !== 'administrador' && a.id_supervisor !== req.usuario.id) return res.status(403).json({ error: 'Este arqueo lo tiene asignado otro usuario' })
+      if (['por_visitar', 'cancelada', 'no_realizada'].includes(a.estado)) {
+        return res.status(400).json({ error: 'Primero guarda el arqueo de la tarjeta; el abono se registra después' })
+      }
+      if (Date.now() - new Date(a.fecha_auditoria).getTime() > 7 * 24 * 3600 * 1000) {
+        return res.status(400).json({ error: 'Este arqueo es de hace más de una semana' })
+      }
+      const yaCobrado = await prisma.pago.findFirst({ where: { id_auditoria }, select: { id_pago: true } })
+      if (yaCobrado) return res.status(400).json({ error: 'Ya se registró un abono en este arqueo' })
+    } else if (req.usuario.rol === 'supervisor_cobranza' && cuenta.estado_verificacion === 'aprobada') {
       return res.status(403).json({ error: 'El supervisor solo puede registrar pagos en cuentas nuevas pendientes de verificación' })
     }
 
@@ -444,6 +465,7 @@ router.post('/', auth, async (req, res) => {
         monto_aplicado_enganche_regado: monto_aplicado_enganche,
         monto_aplicado_saldo,
         observaciones,
+        id_auditoria,
         idempotency_key: idempotency_key || null
       }
     })

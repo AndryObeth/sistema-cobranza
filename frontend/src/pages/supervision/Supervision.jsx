@@ -3,7 +3,8 @@ import Layout from '../../components/Layout.jsx'
 import api from '../../api.js'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { comprimirImagen } from '../../utils/imagen.js'
-import { encolarArqueo } from '../../utils/offlineQueue.js'
+import { encolarArqueo, encolarPago } from '../../utils/offlineQueue.js'
+import { generarTicket, compartirTicket } from '../../utils/ticket.js'
 
 // Supervisión de cobradores — "arqueo de tarjeta".
 // El supervisor recorre durante la semana el tarjetero COMPLETO de un
@@ -613,9 +614,12 @@ function ModalArqueo({ a, esAdmin, onClose, onRegistrado, onCancelado }) {
       ...intento.current,
     }
     const encolar = () => {
-      encolarArqueo({ id_auditoria: a.id_auditoria, payload })
+      // id_cuenta: para que la cola lo suba ANTES que un abono de la misma
+      // cuenta (el servidor exige el arqueo guardado para aceptar el abono).
+      encolarArqueo({ id_auditoria: a.id_auditoria, id_cuenta: a.id_cuenta, payload })
       onRegistrado(a.id_auditoria, true)
-      onClose()
+      setRespuesta({ _offline: true, estado: resultado === 'no_localizado' ? 'no_realizada' : null })
+      setGuardando(false)
     }
     if (!navigator.onLine) { encolar(); return }
     try {
@@ -651,7 +655,12 @@ function ModalArqueo({ a, esAdmin, onClose, onRegistrado, onCancelado }) {
   if (respuesta) {
     return (
       <Modal titulo={cl?.nombre} subtitulo={subtitulo} onClose={onClose}>
-        <ResultadoComparacion a={respuesta} />
+        {respuesta._offline
+          ? <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-sm text-amber-800">📴 Arqueo guardado sin conexión — la comparación se hará cuando se envíe.</div>
+          : <ResultadoComparacion a={respuesta} />}
+        {respuesta.estado !== 'no_realizada' && (
+          <AbonoSupervision a={a} saldo={respuesta._offline ? null : respuesta.saldo_sistema} />
+        )}
         <button onClick={onClose} className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-medium">Listo</button>
       </Modal>
     )
@@ -755,6 +764,104 @@ function ModalArqueo({ a, esAdmin, onClose, onRegistrado, onCancelado }) {
         </button>
       )}
     </Modal>
+  )
+}
+
+// Abono que el cliente quiere dar en el momento de la supervisión. Solo
+// aparece DESPUÉS de guardar el arqueo, así la tarjeta ya quedó capturada
+// tal como estaba y el abono no altera la comparación. Queda a nombre del
+// supervisor (con su comisión) y marcado como cobrado en supervisión.
+function AbonoSupervision({ a, saldo }) {
+  const { usuario } = useAuth()
+  const [abierto, setAbierto] = useState(false)
+  const [monto, setMonto] = useState('')
+  const [obs, setObs] = useState('')
+  const [guardando, setGuardando] = useState(false)
+  const [error, setError] = useState('')
+  const [hecho, setHecho] = useState(null)
+  const clave = useRef(null)
+  const saldoNum = saldo != null ? parseFloat(saldo) : null
+
+  const guardar = async () => {
+    setError('')
+    const m = parseFloat(monto)
+    if (!m || m <= 0) { setError('Captura el monto del abono'); return }
+    if (saldoNum != null && m > saldoNum) { setError(`El abono no puede ser mayor al saldo (${fmt(saldoNum)})`); return }
+    if (!confirm(`¿Registrar abono de ${fmt(m)} a tu nombre? Anótalo y fírmalo en la tarjeta del cliente.`)) return
+    setGuardando(true)
+    if (!clave.current) clave.current = crypto.randomUUID()
+    const payload = {
+      id_cuenta: a.id_cuenta, monto_pago: m, tipo_pago: 'abono', origen_pago: 'domicilio', metodo_pago: 'efectivo',
+      observaciones: obs.trim() || null, id_auditoria: a.id_auditoria, idempotency_key: clave.current,
+    }
+    const encolar = () => {
+      encolarPago({ ...payload, _meta: { cliente_nombre: a.cliente?.nombre, folio_cuenta: a.cuenta?.folio_cuenta } })
+      setHecho({ offline: true, monto: m })
+    }
+    if (!navigator.onLine) { encolar(); setGuardando(false); return }
+    try {
+      const r = await api.post('/pagos', payload, { timeout: 15000 })
+      setHecho({ monto: m, pago: r.data.pago, saldo_nuevo: r.data.saldo_nuevo, comision: r.data.comision_cobrador })
+    } catch (err) {
+      if (err.response) setError(err.response.data?.error || 'No se pudo registrar el abono')
+      else encolar()
+    } finally { setGuardando(false) }
+  }
+
+  const datosTicket = () => ({
+    id_pago: hecho.pago.id_pago, fecha_pago: hecho.pago.fecha_pago, monto_pago: hecho.pago.monto_pago,
+    saldo_anterior: hecho.pago.saldo_anterior, saldo_nuevo: hecho.pago.saldo_nuevo,
+    tipo_pago: 'abono', origen_pago: 'domicilio', metodo_pago: 'efectivo',
+    cliente_nombre: a.cliente?.nombre, numero_expediente: a.cliente?.numero_expediente,
+    numero_cuenta: a.cuenta?.numero_cuenta, folio_cuenta: a.cuenta?.folio_cuenta,
+    plan_actual: a.cuenta?.plan_actual || '', cobrador_nombre: usuario?.nombre || '—', productos: [],
+  })
+
+  if (hecho) {
+    return (
+      <div className="bg-green-50 border border-green-300 rounded-xl p-3 text-sm text-green-800 space-y-2">
+        {hecho.offline
+          ? <p>📴 Abono de <strong>{fmt(hecho.monto)}</strong> guardado sin conexión — se enviará solo, después del arqueo.</p>
+          : <p>✅ Abono de <strong>{fmt(hecho.monto)}</strong> registrado a tu nombre (comisión {fmt(hecho.comision)}). Saldo nuevo: <strong>{fmt(hecho.saldo_nuevo)}</strong>.</p>}
+        <p className="text-xs">Anota el abono en la tarjeta del cliente. El efectivo lo entregas en tu corte.</p>
+        {hecho.pago && (
+          <div className="flex gap-2">
+            <button type="button" onClick={() => generarTicket(datosTicket()).catch(() => alert('El navegador bloqueó la ventana emergente. Habilítala para ver el comprobante.'))}
+              className="flex-1 bg-green-600 hover:bg-green-700 text-white py-1.5 rounded-lg text-xs font-medium">🖨️ Comprobante</button>
+            {'share' in navigator && (
+              <button type="button" onClick={() => compartirTicket(datosTicket())}
+                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-1.5 rounded-lg text-xs font-medium">📲 Compartir / RawBT</button>
+            )}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  if (!abierto) {
+    return (
+      <button type="button" onClick={() => setAbierto(true)}
+        className="w-full py-2.5 bg-white border border-green-500 text-green-700 hover:bg-green-50 rounded-xl text-sm font-medium">
+        💵 El cliente quiere abonar
+      </button>
+    )
+  }
+
+  return (
+    <div className="border border-green-300 rounded-xl p-3 space-y-2">
+      <p className="text-sm font-semibold text-gray-700">💵 Abono en supervisión</p>
+      <p className="text-xs text-gray-500">Queda a tu nombre con tu comisión y marcado como cobrado en supervisión (no cuenta como cobro del cobrador).</p>
+      <div>
+        <label className="block text-xs font-medium text-gray-600 mb-1">Monto *{saldoNum != null && <span className="text-gray-400"> (saldo {fmt(saldoNum)})</span>}</label>
+        <input type="number" step="0.01" min="0" inputMode="decimal" value={monto} onChange={e => setMonto(e.target.value)} placeholder="0.00" className={`${INPUT} text-lg font-bold`} />
+      </div>
+      <input value={obs} onChange={e => setObs(e.target.value)} placeholder="Comentario (opcional)" className={INPUT} />
+      {error && <p className="text-red-600 text-sm">{error}</p>}
+      <button type="button" onClick={guardar} disabled={guardando}
+        className="w-full py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl text-sm font-medium disabled:opacity-50">
+        {guardando ? 'Guardando…' : 'Registrar abono'}
+      </button>
+    </div>
   )
 }
 
@@ -883,21 +990,22 @@ function ModalDetalle({ id, esAdmin, onClose, onResuelto }) {
               </thead>
               <tbody>
                 {a.pagos.map(p => {
-                  const despues = tVisita && new Date(p.created_at) > tVisita
+                  const enSupervision = p.id_auditoria != null
+                  const despues = !enSupervision && tVisita && new Date(p.created_at) > tVisita
                   return (
                     <tr key={p.id_pago} className={`border-t border-gray-100 ${despues ? 'bg-amber-50' : ''}`}>
                       <td className="py-1">{fmtFecha(p.fecha_pago)}</td>
                       <td className={despues ? 'text-amber-700 font-medium' : 'text-gray-500'}>{fmtFechaHora(p.created_at)}{despues && ' ⚠'}</td>
                       <td className="text-right">{fmt(p.monto_pago)}{p.tipo_pago !== 'abono' && <span className="text-gray-400"> ({p.tipo_pago.replace(/_/g, ' ')})</span>}</td>
                       <td className="text-right text-gray-500">{fmt(p.saldo_nuevo)}</td>
-                      <td className="pl-2 text-gray-500">{p.cobrador?.nombre}</td>
+                      <td className="pl-2 text-gray-500">{p.cobrador?.nombre}{enSupervision && <span className="ml-1 px-1.5 py-0.5 bg-green-100 text-green-700 rounded-full text-[10px]">💵 en supervisión</span>}</td>
                     </tr>
                   )
                 })}
               </tbody>
             </table>
           </div>
-          {tVisita && a.pagos.some(p => new Date(p.created_at) > tVisita) && (
+          {tVisita && a.pagos.some(p => p.id_auditoria == null && new Date(p.created_at) > tVisita) && (
             <p className="text-[11px] text-amber-700 mt-1">⚠ = capturado después de la visita del auditor</p>
           )}
         </div>

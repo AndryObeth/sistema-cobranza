@@ -400,6 +400,9 @@ model Pago {
   idempotency_key               String?  @unique
   origen_pago   OrigenPago @default(domicilio)
   metodo_pago   MetodoPago @default(efectivo)
+  // Abono cobrado por el supervisor durante un arqueo de tarjeta (Supervisión).
+  // Se cobra DESPUÉS de capturar la tarjeta; no cuenta como cobro del cobrador.
+  id_auditoria  Int?
   created_at                   DateTime @default(now())
 
   // Relaciones
@@ -410,7 +413,9 @@ model Pago {
   recuperacion_enganche RecuperacionEnganche?
   detalles_corte       DetalleCorteCorador[]
   comprobante          ComprobantePago?
+  auditoria            AuditoriaCuenta? @relation(fields: [id_auditoria], references: [id_auditoria])
 
+  @@index([id_auditoria])
   @@map("pagos")
 }
 
@@ -809,6 +814,7 @@ model AuditoriaCuenta {
   cobrador   Usuario  @relation("AuditoriaCobrador", fields: [id_cobrador], references: [id_usuario])
   supervisor Usuario  @relation("AuditoriaSupervisor", fields: [id_supervisor], references: [id_usuario])
   resolvio   Usuario? @relation("AuditoriaResolvio", fields: [id_resolvio], references: [id_usuario])
+  pagos_supervision Pago[]
 
   @@index([estado])
   @@index([id_cuenta])
