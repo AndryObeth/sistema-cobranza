@@ -8,7 +8,7 @@ import { imprimirReciboHoja, imprimirReciboTicket, compartirRecibo, folioRecibo 
 
 const fmt = n => `$${parseFloat(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const hoyISO = () => new Date().toLocaleDateString('sv-SE')
-const FORM_VACIO = { recibido_de: '', importe: '', concepto: '', fecha: hoyISO() }
+const FORM_VACIO = { recibido_de: '', ruta: '', importe: '', concepto: '', fecha: hoyISO() }
 const INPUT = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500'
 
 const fechaCorta = f => new Date(f).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'America/Mexico_City' })
@@ -34,7 +34,7 @@ export default function TabDepositos() {
   const [busqueda, setBusqueda] = useState('')
   const [desde, setDesde] = useState('')
   const [hasta, setHasta] = useState('')
-  const [usuarios, setUsuarios] = useState([])
+  const [cobradores, setCobradores] = useState([])
 
   const [form, setForm] = useState(FORM_VACIO)
   const [guardando, setGuardando] = useState(false)
@@ -58,7 +58,10 @@ export default function TabDepositos() {
   }
 
   useEffect(() => {
-    api.get('/usuarios').then(r => setUsuarios(r.data.filter(u => u.activo))).catch(() => {})
+    // Los depósitos son de los cobradores: solo ellos aparecen para elegir
+    api.get('/usuarios', { params: { rol: 'cobrador' } })
+      .then(r => setCobradores(r.data.filter(u => u.activo).map(u => ({ nombre: u.nombre.trim(), rutas: u.rutas_asignadas || [] }))))
+      .catch(() => {})
   }, [])
 
   // Búsqueda con pequeña espera para no pedir en cada tecla
@@ -67,9 +70,17 @@ export default function TabDepositos() {
     return () => clearTimeout(t)
   }, [busqueda, desde, hasta])
 
+  const rutasCobrador = cobradores.find(c => c.nombre === form.recibido_de)?.rutas || []
+  const elegirCobrador = (nombre) => {
+    const rutas = cobradores.find(c => c.nombre === nombre)?.rutas || []
+    // Una sola ruta: se pone sola; varias: se elige; ninguna: se puede escribir
+    setForm(f => ({ ...f, recibido_de: nombre, ruta: rutas.length === 1 ? rutas[0] : '' }))
+  }
+
   const guardar = async () => {
     const importe = parseFloat(form.importe)
-    if (!form.recibido_de.trim()) { setError('Escribe de quién se recibe'); return }
+    if (!form.recibido_de.trim()) { setError('Elige el cobrador'); return }
+    if (!form.ruta.trim()) { setError('Elige la ruta'); return }
     if (!importe || importe <= 0) { setError('El importe debe ser mayor a 0'); return }
     if (!form.concepto.trim()) { setError('Escribe el concepto'); return }
     setGuardando(true)
@@ -110,12 +121,23 @@ export default function TabDepositos() {
         <p className="text-xs text-gray-500 mb-4">El folio se asigna solo al guardar. Después puedes imprimirlo en hoja (original y copia) o en ticket.</p>
         <div className="grid sm:grid-cols-2 gap-3">
           <div className="sm:col-span-2">
-            <label className="block text-sm font-medium text-gray-700 mb-1">He recibido de</label>
-            <input list="depositos-usuarios" value={form.recibido_de} onChange={e => setForm(f => ({ ...f, recibido_de: e.target.value }))}
-              placeholder="Nombre de quien entrega el dinero" className={INPUT} />
-            <datalist id="depositos-usuarios">
-              {usuarios.map(u => <option key={u.id_usuario} value={u.nombre.trim()} />)}
-            </datalist>
+            <label className="block text-sm font-medium text-gray-700 mb-1">He recibido de (cobrador)</label>
+            <select value={form.recibido_de} onChange={e => elegirCobrador(e.target.value)} className={`${INPUT} bg-white`}>
+              <option value="">— Elige el cobrador —</option>
+              {cobradores.map(c => <option key={c.nombre} value={c.nombre}>{c.nombre}{c.rutas.length ? ` · Ruta ${c.rutas.join(', ')}` : ''}</option>)}
+            </select>
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-sm font-medium text-gray-700 mb-1">Ruta</label>
+            {rutasCobrador.length > 1 ? (
+              <select value={form.ruta} onChange={e => setForm(f => ({ ...f, ruta: e.target.value }))} className={`${INPUT} bg-white`}>
+                <option value="">— Elige la ruta —</option>
+                {rutasCobrador.map(r => <option key={r} value={r}>Ruta {r}</option>)}
+              </select>
+            ) : (
+              <input value={form.ruta} onChange={e => setForm(f => ({ ...f, ruta: e.target.value.toUpperCase() }))}
+                placeholder="Se llena al elegir el cobrador" className={INPUT} />
+            )}
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Importe</label>
@@ -146,7 +168,7 @@ export default function TabDepositos() {
         {recienCreado && (
           <div className="mt-4 bg-green-50 border border-green-300 rounded-xl p-4">
             <p className="text-sm text-green-800 font-semibold mb-2">
-              ✅ Recibo N° {folioRecibo(recienCreado.id_recibo)} guardado — {fmt(recienCreado.importe)} de {recienCreado.recibido_de}
+              ✅ Recibo N° {folioRecibo(recienCreado.id_recibo)} guardado — {fmt(recienCreado.importe)} de {recienCreado.recibido_de}{recienCreado.ruta ? ` (Ruta ${recienCreado.ruta})` : ''}
             </p>
             <BotonesImprimir r={recienCreado} />
           </div>
@@ -179,7 +201,7 @@ export default function TabDepositos() {
                   <span className="shrink-0 font-mono font-bold text-red-700 text-sm pt-0.5">N° {folioRecibo(r.id_recibo)}</span>
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-gray-800">
-                      <span className={r.cancelado ? 'line-through' : ''}>{fmt(r.importe)}</span> · {r.recibido_de}
+                      <span className={r.cancelado ? 'line-through' : ''}>{fmt(r.importe)}</span> · {r.recibido_de}{r.ruta ? ` · Ruta ${r.ruta}` : ''}
                       {r.cancelado && <span className="ml-2 text-xs font-bold text-red-600">CANCELADO</span>}
                     </p>
                     <p className="text-xs text-gray-500 truncate">{fechaCorta(r.fecha)} · {r.concepto}</p>

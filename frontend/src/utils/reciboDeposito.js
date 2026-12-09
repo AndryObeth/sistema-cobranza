@@ -50,7 +50,7 @@ function bloqueRecibo(r, etiqueta, logo) {
       </div>
     </div>
 
-    <div class="linea"><span class="lbl">He recibido de</span><span class="val">${esc(r.recibido_de)}</span></div>
+    <div class="linea"><span class="lbl">He recibido de</span><span class="val">${esc(r.recibido_de)}</span>${r.ruta ? `<span class="lbl" style="min-width:0">Ruta</span><span class="val" style="flex:0 0 22mm;text-align:center;font-weight:700">${esc(r.ruta)}</span>` : ''}</div>
     <div class="caja"><span class="lbl">Importe</span><span class="val grande">${fmtMXN(r.importe)}</span></div>
     <div class="caja"><span class="lbl">Cantidad con letra</span><span class="val">${numeroALetras(r.importe)}</span></div>
     <div class="linea"><span class="lbl">En concepto de</span><span class="val">${esc(r.concepto)}</span></div>
@@ -150,7 +150,7 @@ function buildTicketHtml(r, recursos) {
     ${r.cancelado ? '<div class="b" style="font-size:16px;margin-top:3px;">*** CANCELADO ***</div>' : ''}
   </div>
   <div class="sep"></div>
-  <div class="lbl">He recibido de:</div><div class="b">${esc(r.recibido_de)}</div>
+  <div class="lbl">He recibido de:</div><div class="b">${esc(r.recibido_de)}</div>${r.ruta ? `<div class="lbl">Ruta: <span class="b" style="color:#000;font-size:11px;">${esc(r.ruta)}</span></div>` : ''}
   <div class="das"></div>
   <div class="lbl c">IMPORTE</div>
   <div class="monto">${fmtMXN(r.importe)}</div>
@@ -203,6 +203,7 @@ function textoRecibo(r) {
     sep,
     'He recibido de:',
     ...partirLineas(r.recibido_de, W),
+    ...(r.ruta ? [sinAcentos('Ruta: ' + r.ruta)] : []),
     das,
     center('IMPORTE'),
     center(`$${parseFloat(r.importe).toFixed(2)}`),

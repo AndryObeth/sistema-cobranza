@@ -912,6 +912,7 @@ enum ResultadoAuditoria {
 model ReciboDeposito {
   id_recibo          Int      @id @default(autoincrement())
   recibido_de        String
+  ruta               String?
   importe            Decimal  @db.Decimal(10, 2)
   concepto           String
   fecha              DateTime @default(now())

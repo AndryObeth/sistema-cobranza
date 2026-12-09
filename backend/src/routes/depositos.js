@@ -39,6 +39,7 @@ router.get('/', auth, soloAdmin, async (req, res) => {
       where.OR = [
         ...(folio ? [{ id_recibo: folio }] : []),
         { recibido_de: { contains: texto, mode: 'insensitive' } },
+        { ruta: { equals: texto, mode: 'insensitive' } },
         { concepto: { contains: texto, mode: 'insensitive' } },
       ]
     }
@@ -57,7 +58,7 @@ router.get('/', auth, soloAdmin, async (req, res) => {
 // POST /api/depositos — { recibido_de, importe, concepto, fecha }
 router.post('/', auth, soloAdmin, async (req, res) => {
   try {
-    const { recibido_de, concepto, fecha } = req.body
+    const { recibido_de, concepto, fecha, ruta } = req.body
     const importe = parseFloat(req.body.importe)
     if (!recibido_de?.trim()) return res.status(400).json({ error: 'Escribe de quién se recibe' })
     if (!importe || importe <= 0) return res.status(400).json({ error: 'El importe debe ser mayor a 0' })
@@ -66,6 +67,7 @@ router.post('/', auth, soloAdmin, async (req, res) => {
     const recibo = await prisma.reciboDeposito.create({
       data: {
         recibido_de: recibido_de.trim(),
+        ruta: ruta?.trim() || null,
         importe,
         concepto: concepto.trim(),
         fecha: fechaRecibo(fecha),
