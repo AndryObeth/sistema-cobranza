@@ -26,6 +26,9 @@ const hoyMX = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/
 const fechaMovimiento = fecha =>
   fecha && /^\d{4}-\d{2}-\d{2}$/.test(fecha) && fecha !== hoyMX() ? new Date(fecha + 'T12:00:00-06:00') : new Date()
 
+// Foto de evidencia: data URI de imagen, máx ~3 MB (el frontend la comprime antes)
+const fotoValida = foto => typeof foto === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(foto) && foto.length < 4_000_000
+
 // Un usuario del sistema solo puede tener UNA cuenta de préstamo activa
 // (los préstamos nuevos se suman a la misma cuenta).
 async function validarUsuario(id_usuario_empleado, excluirId) {
@@ -57,7 +60,8 @@ router.get('/', auth, soloAdmin, async (req, res) => {
 // POST /api/prestamos-empleados — alta del empleado con su primer préstamo (opcional)
 router.post('/', auth, soloAdmin, async (req, res) => {
   try {
-    const { nombre, telefono, notas, monto_inicial, fecha, observaciones } = req.body
+    const { nombre, telefono, notas, monto_inicial, fecha, observaciones, foto } = req.body
+    if (foto && !fotoValida(foto)) return res.status(400).json({ error: 'Foto inválida o demasiado grande' })
     const id_usuario_empleado = req.body.id_usuario_empleado ? parseInt(req.body.id_usuario_empleado) : null
 
     const v = await validarUsuario(id_usuario_empleado)
@@ -89,6 +93,7 @@ router.post('/', auth, soloAdmin, async (req, res) => {
             saldo_nuevo: monto,
             fecha: fechaMovimiento(fecha),
             observaciones: observaciones?.trim() || null,
+            foto: foto || null,
             id_usuario: req.usuario.id,
           },
         })
@@ -97,9 +102,10 @@ router.post('/', auth, soloAdmin, async (req, res) => {
       // comprobante del préstamo con la firma del solicitante
       return tx.prestamoEmpleado.findUnique({
         where: { id_prestamo_empleado: creada.id_prestamo_empleado },
-        include: { ...INCLUDE, movimientos: { include: { registrado_por: { select: { nombre: true } } } } },
+        include: { ...INCLUDE, movimientos: { omit: { foto: true }, include: { registrado_por: { select: { nombre: true } } } } },
       })
     })
+    if (cuenta.movimientos[0]) cuenta.movimientos[0].tiene_foto = !!foto
     res.status(201).json(cuenta)
   } catch (error) {
     res.status(500).json({ error: 'Error al registrar el préstamo', detalle: error.message })
@@ -152,12 +158,19 @@ router.delete('/:id', auth, soloAdmin, async (req, res) => {
 // GET /api/prestamos-empleados/:id/movimientos — historial, más reciente primero
 router.get('/:id/movimientos', auth, soloAdmin, async (req, res) => {
   try {
-    const movimientos = await prisma.movimientoPrestamoEmpleado.findMany({
-      where: { id_prestamo_empleado: parseInt(req.params.id) },
-      orderBy: [{ fecha: 'desc' }, { id_movimiento: 'desc' }],
-      include: { registrado_por: { select: { nombre: true } } },
-    })
-    res.json(movimientos)
+    // Sin la foto (pesada): solo `tiene_foto`; se pide aparte con GET .../foto
+    const id_prestamo_empleado = parseInt(req.params.id)
+    const [movimientos, conFoto] = await Promise.all([
+      prisma.movimientoPrestamoEmpleado.findMany({
+        where: { id_prestamo_empleado },
+        orderBy: [{ fecha: 'desc' }, { id_movimiento: 'desc' }],
+        omit: { foto: true },
+        include: { registrado_por: { select: { nombre: true } } },
+      }),
+      prisma.movimientoPrestamoEmpleado.findMany({ where: { id_prestamo_empleado, foto: { not: null } }, select: { id_movimiento: true } }),
+    ])
+    const ids = new Set(conFoto.map(m => m.id_movimiento))
+    res.json(movimientos.map(m => ({ ...m, tiene_foto: ids.has(m.id_movimiento) })))
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener movimientos', detalle: error.message })
   }
@@ -167,7 +180,8 @@ router.get('/:id/movimientos', auth, soloAdmin, async (req, res) => {
 router.post('/:id/movimientos', auth, soloAdmin, async (req, res) => {
   try {
     const id_prestamo_empleado = parseInt(req.params.id)
-    const { tipo, monto, fecha, observaciones } = req.body
+    const { tipo, monto, fecha, observaciones, foto } = req.body
+    if (foto && !fotoValida(foto)) return res.status(400).json({ error: 'Foto inválida o demasiado grande' })
     if (!['prestamo', 'abono'].includes(tipo)) return res.status(400).json({ error: 'tipo debe ser "prestamo" o "abono"' })
     const montoNum = parseFloat(monto)
     if (!montoNum || montoNum <= 0) return res.status(400).json({ error: 'El monto debe ser mayor a 0' })
@@ -185,18 +199,44 @@ router.post('/:id/movimientos', auth, soloAdmin, async (req, res) => {
           saldo_anterior: saldoAnterior, saldo_nuevo: saldoNuevo,
           fecha: fechaMovimiento(fecha),
           observaciones: observaciones?.trim() || null,
+          foto: foto || null,
           id_usuario: req.usuario.id,
         },
+        omit: { foto: true },
         include: { registrado_por: { select: { nombre: true } } },
       })
       await tx.prestamoEmpleado.update({ where: { id_prestamo_empleado }, data: { saldo_actual: saldoNuevo } })
-      return mov
+      return { ...mov, tiene_foto: !!foto }
     })
     res.status(201).json(movimiento)
   } catch (error) {
     if (error.message === 'NOT_FOUND') return res.status(404).json({ error: 'Cuenta de préstamo no encontrada' })
     if (error.message.startsWith('EXCEDE:')) return res.status(400).json({ error: `El abono no puede ser mayor a lo que debe ($${error.message.slice(7)})` })
     res.status(500).json({ error: 'Error al registrar el movimiento', detalle: error.message })
+  }
+})
+
+// GET /api/prestamos-empleados/movimientos/:idMov/foto
+router.get('/movimientos/:idMov/foto', auth, soloAdmin, async (req, res) => {
+  try {
+    const m = await prisma.movimientoPrestamoEmpleado.findUnique({ where: { id_movimiento: parseInt(req.params.idMov) }, select: { foto: true } })
+    if (!m?.foto) return res.status(404).json({ error: 'Este movimiento no tiene foto' })
+    res.json({ foto: m.foto })
+  } catch (error) {
+    res.status(500).json({ error: 'Error al obtener la foto', detalle: error.message })
+  }
+})
+
+// PUT /api/prestamos-empleados/movimientos/:idMov/foto — agregar o cambiar la
+// foto de un movimiento ya registrado (p. ej. el comprobante ya firmado)
+router.put('/movimientos/:idMov/foto', auth, soloAdmin, async (req, res) => {
+  try {
+    if (!fotoValida(req.body.foto)) return res.status(400).json({ error: 'Foto inválida o demasiado grande' })
+    await prisma.movimientoPrestamoEmpleado.update({ where: { id_movimiento: parseInt(req.params.idMov) }, data: { foto: req.body.foto } })
+    res.json({ ok: true })
+  } catch (error) {
+    if (error.code === 'P2025') return res.status(404).json({ error: 'Movimiento no encontrado' })
+    res.status(500).json({ error: 'Error al guardar la foto', detalle: error.message })
   }
 })
 

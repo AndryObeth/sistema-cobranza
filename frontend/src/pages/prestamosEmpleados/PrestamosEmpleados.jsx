@@ -3,6 +3,7 @@ import Layout from '../../components/Layout.jsx'
 import api from '../../api.js'
 import { incluyeTexto } from '../../utils/texto.js'
 import { generarTicketMayorista, compartirTicketMayorista } from '../../utils/ticketMayorista.js'
+import { comprimirImagen } from '../../utils/imagen.js'
 
 // Préstamos a empleados — misma mecánica que Crédito Mayoristas: una cuenta
 // por empleado, "préstamo" sube el saldo y "abono" lo baja. Sin interés.
@@ -15,8 +16,38 @@ const ROL_LABEL = {
   vendedor: 'Vendedor', cobrador: 'Cobrador', jefe_camioneta: 'Jefe de camioneta',
 }
 
-const FORM_VACIO = { id_usuario_empleado: '', nombre: '', telefono: '', notas: '', monto_inicial: '', fecha: hoyISO(), observaciones: '' }
-const FORM_MOV_VACIO = { tipo: 'abono', monto: '', fecha: hoyISO(), observaciones: '' }
+const FORM_VACIO = { id_usuario_empleado: '', nombre: '', telefono: '', notas: '', monto_inicial: '', fecha: hoyISO(), observaciones: '', foto: null }
+const FORM_MOV_VACIO = { tipo: 'abono', monto: '', fecha: hoyISO(), observaciones: '', foto: null }
+
+// Selector de foto de evidencia (se comprime antes de subir)
+function CampoFoto({ foto, onFoto, label, onError }) {
+  const [procesando, setProcesando] = useState(false)
+  const elegir = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setProcesando(true)
+    try { onFoto(await comprimirImagen(file, 1280, 0.7)) }
+    catch { onError?.('No se pudo procesar la foto') }
+    finally { setProcesando(false) }
+  }
+  return (
+    <div>
+      <label className="block text-xs text-gray-600 mb-1">{label}</label>
+      {foto ? (
+        <div className="flex items-center gap-3">
+          <img src={foto} alt="Evidencia" className="w-20 h-20 object-cover rounded-lg border" />
+          <button type="button" onClick={() => onFoto(null)} className="text-xs text-red-600 font-medium">Quitar foto</button>
+        </div>
+      ) : (
+        <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-gray-300 bg-white text-sm font-medium text-gray-600 hover:bg-gray-50 cursor-pointer">
+          {procesando ? 'Procesando…' : '📷 Tomar / elegir foto'}
+          <input type="file" accept="image/*" onChange={elegir} className="hidden" disabled={procesando} />
+        </label>
+      )}
+    </div>
+  )
+}
 
 const INPUT = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500'
 
@@ -67,6 +98,8 @@ export default function PrestamosEmpleados() {
   const [errorMov, setErrorMov] = useState('')
   const [ultimoAbonoTicket, setUltimoAbonoTicket] = useState(null)
   const [ticketAlta, setTicketAlta] = useState(null) // comprobante del primer préstamo
+  const [verFoto, setVerFoto] = useState(null) // { mv, foto, cargando, error } — visor de foto
+  const [subiendoFotoId, setSubiendoFotoId] = useState(null)
 
   const [confirmBaja, setConfirmBaja] = useState(null)
 
@@ -124,7 +157,10 @@ export default function PrestamosEmpleados() {
       if (editando) {
         await api.put(`/prestamos-empleados/${editando.id_prestamo_empleado}`, datos)
       } else {
-        const res = await api.post('/prestamos-empleados', { ...datos, monto_inicial: form.monto_inicial || 0, fecha: form.fecha, observaciones: form.observaciones })
+        const res = await api.post('/prestamos-empleados', {
+          ...datos, monto_inicial: form.monto_inicial || 0, fecha: form.fecha, observaciones: form.observaciones,
+          foto: form.foto || undefined,
+        }, { timeout: 60000 })
         const mov = res.data.movimientos?.[0]
         if (mov) {
           // El modal se queda abierto para imprimir el comprobante a firmar
@@ -172,6 +208,33 @@ export default function PrestamosEmpleados() {
   }
   const cerrarDetalle = () => { setDetalle(null); setMovimientos([]) }
 
+  // ── Fotos de evidencia ──
+  const abrirFoto = async (mv) => {
+    setVerFoto({ mv, foto: null, cargando: true, error: '' })
+    try {
+      const res = await api.get(`/prestamos-empleados/movimientos/${mv.id_movimiento}/foto`)
+      setVerFoto({ mv, foto: res.data.foto, cargando: false, error: '' })
+    } catch (err) {
+      setVerFoto({ mv, foto: null, cargando: false, error: err.response?.data?.error || 'No se pudo cargar la foto' })
+    }
+  }
+
+  // Agregar/cambiar la foto de un movimiento ya registrado (p. ej. el comprobante firmado)
+  const subirFotoMovimiento = async (mv, file) => {
+    if (!file) return
+    setSubiendoFotoId(mv.id_movimiento)
+    try {
+      const foto = await comprimirImagen(file, 1280, 0.7)
+      await api.put(`/prestamos-empleados/movimientos/${mv.id_movimiento}/foto`, { foto }, { timeout: 60000 })
+      setMovimientos(prev => prev.map(m => m.id_movimiento === mv.id_movimiento ? { ...m, tiene_foto: true } : m))
+      if (verFoto?.mv.id_movimiento === mv.id_movimiento) setVerFoto({ mv: { ...mv, tiene_foto: true }, foto, cargando: false, error: '' })
+    } catch (err) {
+      alert(err.response?.data?.error || 'No se pudo subir la foto')
+    } finally {
+      setSubiendoFotoId(null)
+    }
+  }
+
   const handleRegistrarMovimiento = async () => {
     const monto = parseFloat(formMov.monto)
     if (!monto || monto <= 0) { setErrorMov('El monto debe ser mayor a 0'); return }
@@ -182,7 +245,8 @@ export default function PrestamosEmpleados() {
     try {
       const res = await api.post(`/prestamos-empleados/${detalle.id_prestamo_empleado}/movimientos`, {
         tipo: formMov.tipo, monto, fecha: formMov.fecha, observaciones: formMov.observaciones,
-      })
+        foto: formMov.foto || undefined,
+      }, { timeout: 60000 })
       setMovimientos(prev => [res.data, ...prev])
       const saldoNuevo = parseFloat(res.data.saldo_nuevo)
       setDetalle(prev => ({ ...prev, saldo_actual: saldoNuevo }))
@@ -355,6 +419,10 @@ export default function PrestamosEmpleados() {
                     <input value={form.observaciones} onChange={e => setForm(p => ({ ...p, observaciones: e.target.value }))}
                       placeholder="Ej. para pagar la moto, a descontar $200 por semana" className={`${INPUT} border-amber-300 bg-white`} />
                   </div>
+                  <div className="col-span-2">
+                    <CampoFoto foto={form.foto} onFoto={foto => setForm(p => ({ ...p, foto }))} onError={setError}
+                      label="Foto (opcional) — ej. el comprobante ya firmado; también se puede agregar después" />
+                  </div>
                 </div>
               )}
               {error && <p className="text-red-600 text-sm bg-red-50 rounded-lg px-3 py-2">{error}</p>}
@@ -430,6 +498,10 @@ export default function PrestamosEmpleados() {
                   <input type="text" value={formMov.observaciones} onChange={e => setFormMov(f => ({ ...f, observaciones: e.target.value }))}
                     placeholder={formMov.tipo === 'abono' ? 'Ej. descontado de su comisión, efectivo…' : 'Ej. motivo del préstamo'} className={INPUT} />
                 </div>
+                <div className="col-span-2">
+                  <CampoFoto foto={formMov.foto} onFoto={foto => setFormMov(f => ({ ...f, foto }))} onError={setErrorMov}
+                    label="Foto (opcional) — evidencia del movimiento" />
+                </div>
               </div>
               {errorMov && <p className="text-red-600 text-sm bg-red-50 rounded-lg px-3 py-2 mb-2">{errorMov}</p>}
               <button onClick={handleRegistrarMovimiento} disabled={guardandoMov}
@@ -480,9 +552,45 @@ export default function PrestamosEmpleados() {
                       <p className="text-xs text-gray-500 shrink-0">Saldo: {fmt(mv.saldo_nuevo)}</p>
                       <button type="button" onClick={() => imprimir(datosTicket(mv, detalle.nombre))} title="Reimprimir comprobante"
                         className="shrink-0 text-gray-400 hover:text-gray-700 text-sm px-1">🖨️</button>
+                      {mv.tiene_foto ? (
+                        <button type="button" onClick={() => abrirFoto(mv)} title="Ver foto"
+                          className="shrink-0 text-lg px-1 hover:scale-110 transition">📷</button>
+                      ) : (
+                        <label title="Agregar foto" className="shrink-0 text-xs text-gray-400 hover:text-gray-700 cursor-pointer px-1 whitespace-nowrap">
+                          {subiendoFotoId === mv.id_movimiento ? '…' : '+📷'}
+                          <input type="file" accept="image/*" className="hidden" disabled={subiendoFotoId !== null}
+                            onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; subirFotoMovimiento(mv, file) }} />
+                        </label>
+                      )}
                     </div>
                   ))}
                 </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Visor de foto de evidencia */}
+      {verFoto && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-[60] p-4" onClick={() => setVerFoto(null)}>
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[95svh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <div className="sticky top-0 bg-white border-b border-gray-100 px-5 py-3 flex items-center justify-between rounded-t-2xl">
+              <div>
+                <p className="font-bold text-gray-800">{verFoto.mv.tipo === 'abono' ? '↓ Abono' : '↑ Préstamo'} de {fmt(verFoto.mv.monto)}</p>
+                <p className="text-xs text-gray-500">{fechaCorta(verFoto.mv.fecha)} · {verFoto.mv.registrado_por?.nombre}{verFoto.mv.observaciones ? ` · ${verFoto.mv.observaciones}` : ''}</p>
+              </div>
+              <button onClick={() => setVerFoto(null)} className="text-gray-400 hover:text-gray-600 text-2xl leading-none">✕</button>
+            </div>
+            <div className="p-4">
+              {verFoto.cargando ? <p className="text-center text-gray-400 py-12">Cargando foto…</p>
+                : verFoto.error ? <p className="text-center text-red-600 py-12">{verFoto.error}</p>
+                : <img src={verFoto.foto} alt="Evidencia" className="w-full rounded-lg" />}
+              {!verFoto.cargando && (
+                <label className="mt-3 inline-block text-xs text-emerald-700 hover:text-emerald-900 font-medium cursor-pointer">
+                  {subiendoFotoId === verFoto.mv.id_movimiento ? 'Subiendo…' : 'Cambiar foto'}
+                  <input type="file" accept="image/*" className="hidden" disabled={subiendoFotoId !== null}
+                    onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; subirFotoMovimiento(verFoto.mv, file) }} />
+                </label>
               )}
             </div>
           </div>
