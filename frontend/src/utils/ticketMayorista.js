@@ -1,7 +1,8 @@
 // Comprobante de abono de Crédito Mayoristas — mismo patrón de ticket.js
 // (popup de 58mm que se auto-imprime), pero con los datos propios de un
 // movimiento de mayorista (no hay cuenta/plan/productos como en un pago
-// normal de cliente).
+// normal de cliente). También lo usa Préstamos a Empleados con otro título,
+// etiqueta y prefijo de folio (`titulo`, `etiqueta`, `prefijo` opcionales).
 import { cargarRecursosTicket, TELEFONO_EMPRESA, TELEFONO_EMPRESA_FMT } from './ticket.js'
 
 function buildTicketMayoristaHtml(datos, recursos) {
@@ -9,13 +10,14 @@ function buildTicketMayoristaHtml(datos, recursos) {
   const {
     id_movimiento, fecha, monto, saldo_anterior, saldo_nuevo,
     mayorista_nombre, atendido_por, observaciones,
+    titulo = 'Abono — Crédito Mayorista', etiqueta = 'Mayorista', prefijo = 'MAY',
   } = datos
 
   const fmtMXN = (n) => `$${parseFloat(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`
   const f = new Date(fecha)
   const fechaStr = f.toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Mexico_City' })
   const horaStr  = f.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Mexico_City' })
-  const folio = `MAY-${String(id_movimiento).padStart(6, '0')}`
+  const folio = `${prefijo}-${String(id_movimiento).padStart(6, '0')}`
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
 
   return `<!DOCTYPE html>
@@ -68,14 +70,14 @@ function buildTicketMayoristaHtml(datos, recursos) {
 <body>
   <div class="center">
     ${logoSrc ? `<img src="${logoSrc}" alt="Novedades Cancún" style="width:38mm;max-width:38mm;display:block;margin:0 auto 2mm;">` : '<div style="font-size:13px;font-weight:bold;letter-spacing:1px;">NOVEDADES CANCUN</div>'}
-    <div class="titulo">Abono — Crédito Mayorista</div>
+    <div class="titulo">${esc(titulo)}</div>
     <div class="folio">${folio}</div>
     <div class="folio">${fechaStr} &nbsp; ${horaStr}</div>
   </div>
 
   <div class="sep-sol"></div>
 
-  <div class="row"><span>Mayorista:</span><span class="bold">${esc(mayorista_nombre)}</span></div>
+  <div class="row"><span>${esc(etiqueta)}:</span><span class="bold">${esc(mayorista_nombre)}</span></div>
 
   <div class="sep-das"></div>
   <div class="monto-label">MONTO ABONADO</div>
@@ -119,6 +121,8 @@ export async function generarTicketMayorista(datos) {
 
 // Texto plano para compartir el comprobante por RawBT (impresora térmica
 // portátil) — mismo formato de 32 caracteres que el resto de los tickets.
+const sinAcentos = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/—/g, '-')
+
 function formatearTextoTicketMayorista(datos) {
   const W = 32
   const sep = '='.repeat(W)
@@ -129,17 +133,18 @@ function formatearTextoTicketMayorista(datos) {
   const f = new Date(datos.fecha)
   const fechaStr = f.toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Mexico_City' })
   const horaStr  = f.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Mexico_City' })
-  const folio = `MAY-${String(datos.id_movimiento).padStart(6, '0')}`
+  const folio = `${datos.prefijo || 'MAY'}-${String(datos.id_movimiento).padStart(6, '0')}`
   const nombre = (datos.mayorista_nombre || '').substring(0, 20)
 
   return [
     sep,
     center('NOVEDADES CANCUN'),
-    center('Abono - Credito Mayorista'),
+    // Sin acentos ni guion largo: la impresora térmica (RawBT) no los imprime bien
+    center(sinAcentos(datos.titulo || 'Abono - Credito Mayorista')),
     center(folio),
     center(`${fechaStr}  ${horaStr}`),
     sep,
-    row('Mayorista:', nombre),
+    row(`${datos.etiqueta || 'Mayorista'}:`, nombre),
     das,
     center('MONTO ABONADO'),
     center(money(datos.monto)),
@@ -157,7 +162,7 @@ function formatearTextoTicketMayorista(datos) {
 }
 
 export async function compartirTicketMayorista(datos) {
-  const folio = `MAY-${String(datos.id_movimiento).padStart(6, '0')}`
+  const folio = `${datos.prefijo || 'MAY'}-${String(datos.id_movimiento).padStart(6, '0')}`
   try {
     await navigator.share({ title: folio, text: formatearTextoTicketMayorista(datos) })
   } catch (e) {

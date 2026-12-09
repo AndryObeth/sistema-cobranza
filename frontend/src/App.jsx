@@ -19,6 +19,7 @@ const Mapa        = lazy(() => import('./pages/mapa/Mapa.jsx'))
 const Listado     = lazy(() => import('./pages/listado/Listado.jsx'))
 const ListaNegra  = lazy(() => import('./pages/listaNegra/ListaNegra.jsx'))
 const Mayoristas  = lazy(() => import('./pages/mayoristas/Mayoristas.jsx'))
+const PrestamosEmpleados = lazy(() => import('./pages/prestamosEmpleados/PrestamosEmpleados.jsx'))
 const Verificacion = lazy(() => import('./pages/verificacion/Verificacion.jsx'))
 const Supervision  = lazy(() => import('./pages/supervision/Supervision.jsx'))
 
@@ -61,6 +62,7 @@ function AppRoutes() {
         <Route path="/supervision" element={<RutaProtegida roles={['administrador', 'supervisor_cobranza']}><Supervision /></RutaProtegida>} />
         <Route path="/lista-negra" element={<RutaProtegida><ListaNegra /></RutaProtegida>} />
         <Route path="/mayoristas" element={<RutaProtegida roles={['administrador']}><Mayoristas /></RutaProtegida>} />
+        <Route path="/prestamos-empleados" element={<RutaProtegida roles={['administrador']}><PrestamosEmpleados /></RutaProtegida>} />
       </Routes>
     </Suspense>
   )

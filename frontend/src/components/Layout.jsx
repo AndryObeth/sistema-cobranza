@@ -24,6 +24,7 @@ const menu = [
   { path: '/cortes',      label: 'Cortes',      icono: '✂️',  roles: ['administrador', 'supervisor_cobranza', 'cobrador'] },
   { path: '/usuarios',    label: 'Usuarios',    icono: '👤', roles: ['administrador'] },
   { path: '/mayoristas',  label: 'Crédito Mayoristas', icono: '🏪', roles: ['administrador'] },
+  { path: '/prestamos-empleados', label: 'Préstamos Empleados', icono: '💵', roles: ['administrador'] },
 ]
 
 export default function Layout({ children }) {

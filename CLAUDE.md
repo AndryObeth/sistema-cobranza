@@ -116,6 +116,7 @@ El middleware `auth.js` solo usa el JWT para probar identidad (`decoded.id`); en
 | GET/POST/PUT | `/api/cuentas` | Cambio de plan, reestructuras |
 | POST | `/api/cuentas/:id/cancelar` | Admin/supervisor. `motivo`, `notas`, `enviar_mp` opcional (manda a Lista Negra con saldo y último abono) |
 | GET/POST/PUT/DELETE | `/api/lista-negra` | GET todos los roles; escritura solo admin (DELETE = baja lógica) |
+| GET/POST/PUT/DELETE | `/api/prestamos-empleados`, `/:id/movimientos` | Préstamos a Empleados, solo admin (ver sección) |
 | GET/POST/PUT | `/api/productos` | |
 | GET/POST/PUT/DELETE | `/api/usuarios` | Escritura solo admin (antes no se verificaba rol). DELETE solo borra usuarios sin historial (ventas, pagos, cortes, arqueos…); con historial responde `puede_desactivar` y la pantalla ofrece desactivarlo. Las contraseñas son bcrypt: no se pueden ver, solo cambiar (la pantalla muestra una vez la recién puesta para copiar/enviar) |
 | GET | `/api/dashboard/resumen` | KPIs del día |
@@ -194,6 +195,14 @@ Cobradores y jefe_camioneta reciben datos filtrados por `rutas_asignadas` (array
 - Estados: `por_visitar → sin_anomalia | anomalia | no_realizada`; `anomalia → aclarada | confirmada` (solo admin, con nota); `por_visitar → cancelada` (solo admin).
 - Funciona sin señal: lista cacheada (`api-auditorias`) y el registro entra a la cola offline (`PUT_ARQUEO`).
 
+### Préstamos a Empleados (`/prestamos-empleados`, modelos `PrestamoEmpleado` y `MovimientoPrestamoEmpleado`)
+- Misma mecánica que Crédito Mayoristas: una cuenta corriente por empleado; movimiento `prestamo` sube el saldo, `abono` lo baja. Sin interés. Solo administrador.
+- El empleado puede ligarse a un usuario del sistema (`id_usuario_empleado`, máximo una cuenta activa por usuario: los préstamos nuevos van a la misma cuenta) o registrarse solo con nombre si no tiene usuario (chofer, ayudante).
+- Los abonos se capturan a mano (efectivo, "descontado de su comisión", etc. en observaciones): **no** se descuentan solos de cortes ni comisiones.
+- Un abono no puede pasar de lo que debe; la baja solo se permite con saldo en $0.
+- Comprobante de abono: reutiliza `utils/ticketMayorista.js` con `titulo`/`etiqueta`/`prefijo` (`PRE-`).
+- Migración `20261208180000_prestamos_empleados`. Las relaciones con `Usuario` cuentan como historial en `DELETE /usuarios/:id`.
+
 ### Comentarios de cobranza
 - El campo `Pago.observaciones` (texto libre que deja el cobrador al registrar un pago) tiene un flag `observacion_leida` (default `false`). Admin/supervisor lo ven en el Dashboard (panel "Comentarios de cobranza") y en el badge del menú lateral, para enterarse sin depender de que el cobrador avise aparte.
 - Los pagos históricos previos a esta función se marcaron `observacion_leida = true` en la migración (no generan backlog falso al activarla).
@@ -270,6 +279,7 @@ Scripts `.cjs` en `backend/` para correcciones puntuales de BD. Se ejecutan con 
 - Monto del pago en Cobranza: flechas (botones y teclado) suben/bajan en múltiplos de 50 con tope en el saldo; la captura manual sigue aceptando cualquier monto con centavos (`step` 0.01, spinner nativo oculto)
 - Clientes MP visibles en Clientes con pestañas Activos/MP y etiqueta visual; búsqueda tolerante a faltas de ortografía (ver "Lista Negra")
 - Lista Negra: filtro por municipio/colonia, generación de lista imprimible y compartible de "no vender" por localidad
+- Préstamos a Empleados (menú "Préstamos Empleados", solo admin) — ver sección
 
 ## Scripts de utilidad (raíz del proyecto)
 

@@ -31,6 +31,9 @@ model Usuario {
   lista_negra_registros ListaNegra[]
   mayoristas_registrados     Mayorista[]
   movimientos_mayoristas_registrados MovimientoMayorista[]
+  prestamos_como_empleado    PrestamoEmpleado[]           @relation("PrestamoEmpleadoUsuario")
+  prestamos_registrados      PrestamoEmpleado[]           @relation("PrestamoEmpleadoRegistro")
+  movimientos_prestamos_registrados MovimientoPrestamoEmpleado[] @relation("MovimientoPrestamoRegistro")
 
   // Relaciones
   ventas_como_vendedor       Venta[]              @relation("VendedorVenta")
@@ -758,6 +761,58 @@ model MovimientoMayorista {
   mayorista      Mayorista @relation(fields: [id_mayorista], references: [id_mayorista])
 
   @@map("movimientos_mayoristas")
+}
+
+// ─────────────────────────────────────────
+// 19b. PRÉSTAMOS A EMPLEADOS
+// ─────────────────────────────────────────
+// Misma idea que Crédito Mayoristas: una cuenta corriente por empleado.
+// "prestamo" sube el saldo, "abono" lo baja. Sin interés; abonos manuales
+// (no se descuentan solos de cortes ni comisiones). Solo administrador.
+// El empleado puede ser un usuario del sistema (id_usuario_empleado) o, si no
+// tiene usuario (chofer, ayudante…), solo su nombre.
+model PrestamoEmpleado {
+  id_prestamo_empleado Int      @id @default(autoincrement())
+  nombre               String
+  telefono             String?
+  notas                String?
+  saldo_actual         Decimal  @default(0) @db.Decimal(10, 2)
+  activo               Boolean  @default(true)
+  fecha_creacion       DateTime @default(now())
+  updated_at           DateTime @updatedAt
+
+  id_usuario_empleado Int?
+  empleado            Usuario? @relation("PrestamoEmpleadoUsuario", fields: [id_usuario_empleado], references: [id_usuario])
+  id_usuario_registro Int
+  registrado_por      Usuario  @relation("PrestamoEmpleadoRegistro", fields: [id_usuario_registro], references: [id_usuario])
+
+  movimientos MovimientoPrestamoEmpleado[]
+
+  @@index([id_usuario_empleado])
+  @@map("prestamos_empleados")
+}
+
+enum TipoMovimientoPrestamo {
+  prestamo
+  abono
+}
+
+model MovimientoPrestamoEmpleado {
+  id_movimiento        Int                    @id @default(autoincrement())
+  id_prestamo_empleado Int
+  tipo                 TipoMovimientoPrestamo
+  monto                Decimal                @db.Decimal(10, 2)
+  saldo_anterior       Decimal                @db.Decimal(10, 2)
+  saldo_nuevo          Decimal                @db.Decimal(10, 2)
+  fecha                DateTime               @default(now())
+  observaciones        String?
+
+  id_usuario     Int
+  registrado_por Usuario          @relation("MovimientoPrestamoRegistro", fields: [id_usuario], references: [id_usuario])
+  cuenta         PrestamoEmpleado @relation(fields: [id_prestamo_empleado], references: [id_prestamo_empleado])
+
+  @@index([id_prestamo_empleado])
+  @@map("movimientos_prestamos_empleados")
 }
 
 // ─────────────────────────────────────────

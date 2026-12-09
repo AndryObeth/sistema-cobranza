@@ -26,6 +26,7 @@ app.use('/api/cuentas',  require('./routes/cuentas'))
 app.use('/api/uploads',     require('./routes/uploads'))
 app.use('/api/lista-negra', require('./routes/listaNegra'))
 app.use('/api/mayoristas', require('./routes/mayoristas'))
+app.use('/api/prestamos-empleados', require('./routes/prestamosEmpleados'))
 app.use('/api/auditorias', require('./routes/auditorias'))
 
 app.get('/', (req, res) => {
