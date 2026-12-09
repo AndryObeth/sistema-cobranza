@@ -3,12 +3,13 @@ import Layout from '../../components/Layout.jsx'
 import api from '../../api.js'
 import { incluyeTexto } from '../../utils/texto.js'
 import { generarTicketMayorista, compartirTicketMayorista } from '../../utils/ticketMayorista.js'
+import { comprimirImagen } from '../../utils/imagen.js'
 
 const fmt = (n) => `$${parseFloat(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`
 const hoyISO = () => new Date().toLocaleDateString('sv-SE') // YYYY-MM-DD en hora local
 
 const FORM_VACIO = { nombre: '', telefono: '', notas: '', saldo_inicial: '', fecha: hoyISO() }
-const FORM_MOV_VACIO = { tipo: 'abono', monto: '', fecha: hoyISO(), observaciones: '' }
+const FORM_MOV_VACIO = { tipo: 'abono', monto: '', fecha: hoyISO(), observaciones: '', foto: null }
 
 function fechaCorta(f) {
   return new Date(f).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: '2-digit', month: 'short', year: 'numeric' })
@@ -32,6 +33,9 @@ export default function Mayoristas() {
   const [guardandoMov, setGuardandoMov] = useState(false)
   const [errorMov, setErrorMov] = useState('')
   const [ultimoAbonoTicket, setUltimoAbonoTicket] = useState(null) // datos para "Ver comprobante" tras un abono
+  const [procesandoFoto, setProcesandoFoto] = useState(false)
+  const [verFoto, setVerFoto] = useState(null) // { mv, foto, cargando, error } — visor de la foto de evidencia
+  const [subiendoFotoId, setSubiendoFotoId] = useState(null)
 
   const [confirmBaja, setConfirmBaja] = useState(null)
 
@@ -127,7 +131,8 @@ export default function Mayoristas() {
     try {
       const res = await api.post(`/mayoristas/${detalle.id_mayorista}/movimientos`, {
         tipo: formMov.tipo, monto, fecha: formMov.fecha, observaciones: formMov.observaciones,
-      })
+        foto: formMov.foto || undefined,
+      }, { timeout: 60000 })
       setMovimientos(prev => [res.data, ...prev])
       const saldoNuevo = parseFloat(res.data.saldo_nuevo)
       setDetalle(prev => ({ ...prev, saldo_actual: saldoNuevo }))
@@ -149,6 +154,43 @@ export default function Mayoristas() {
       setErrorMov(err.response?.data?.error || 'Error al registrar el movimiento')
     } finally {
       setGuardandoMov(false)
+    }
+  }
+
+  // ── Foto de evidencia (productos que se lleva en un cargo) ──
+  const elegirFoto = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setProcesandoFoto(true)
+    try { const foto = await comprimirImagen(file, 1280, 0.7); setFormMov(f => ({ ...f, foto })) }
+    catch { setErrorMov('No se pudo procesar la foto') }
+    finally { setProcesandoFoto(false) }
+  }
+
+  const abrirFoto = async (mv) => {
+    setVerFoto({ mv, foto: null, cargando: true, error: '' })
+    try {
+      const res = await api.get(`/mayoristas/movimientos/${mv.id_movimiento}/foto`)
+      setVerFoto({ mv, foto: res.data.foto, cargando: false, error: '' })
+    } catch (err) {
+      setVerFoto({ mv, foto: null, cargando: false, error: err.response?.data?.error || 'No se pudo cargar la foto' })
+    }
+  }
+
+  // Agregar/cambiar la foto de un movimiento ya registrado
+  const subirFotoMovimiento = async (mv, file) => {
+    if (!file) return
+    setSubiendoFotoId(mv.id_movimiento)
+    try {
+      const foto = await comprimirImagen(file, 1280, 0.7)
+      await api.put(`/mayoristas/movimientos/${mv.id_movimiento}/foto`, { foto }, { timeout: 60000 })
+      setMovimientos(prev => prev.map(m => m.id_movimiento === mv.id_movimiento ? { ...m, tiene_foto: true } : m))
+      if (verFoto?.mv.id_movimiento === mv.id_movimiento) setVerFoto({ mv: { ...mv, tiene_foto: true }, foto, cargando: false, error: '' })
+    } catch (err) {
+      alert(err.response?.data?.error || 'No se pudo subir la foto')
+    } finally {
+      setSubiendoFotoId(null)
     }
   }
 
@@ -376,6 +418,22 @@ export default function Mayoristas() {
                     placeholder="Ej. Pago en efectivo, mercancía nueva..."
                     className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                 </div>
+                <div className="col-span-2">
+                  <label className="block text-xs text-gray-600 mb-1">
+                    {formMov.tipo === 'cargo' ? 'Foto de los productos que se lleva (evidencia)' : 'Foto (opcional)'}
+                  </label>
+                  {formMov.foto ? (
+                    <div className="flex items-center gap-3">
+                      <img src={formMov.foto} alt="Evidencia" className="w-20 h-20 object-cover rounded-lg border" />
+                      <button type="button" onClick={() => setFormMov(f => ({ ...f, foto: null }))} className="text-xs text-red-600 font-medium">Quitar foto</button>
+                    </div>
+                  ) : (
+                    <label className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg border text-sm font-medium cursor-pointer ${formMov.tipo === 'cargo' ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100' : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-50'}`}>
+                      {procesandoFoto ? 'Procesando…' : '📷 Tomar / elegir foto'}
+                      <input type="file" accept="image/*" onChange={elegirFoto} className="hidden" disabled={procesandoFoto} />
+                    </label>
+                  )}
+                </div>
               </div>
               {errorMov && <p className="text-red-600 text-sm bg-red-50 rounded-lg px-3 py-2 mb-2">{errorMov}</p>}
               <button onClick={handleRegistrarMovimiento} disabled={guardandoMov}
@@ -424,9 +482,46 @@ export default function Mayoristas() {
                         </p>
                       </div>
                       <p className="text-xs text-gray-500 shrink-0">Saldo: {fmt(mv.saldo_nuevo)}</p>
+                      {mv.tiene_foto ? (
+                        <button type="button" onClick={() => abrirFoto(mv)} title="Ver foto"
+                          className="shrink-0 text-lg px-1 hover:scale-110 transition">📷</button>
+                      ) : mv.tipo === 'cargo' ? (
+                        <label title="Agregar foto" className="shrink-0 text-xs text-gray-400 hover:text-gray-700 cursor-pointer px-1 whitespace-nowrap">
+                          {subiendoFotoId === mv.id_movimiento ? '…' : '+📷'}
+                          <input type="file" accept="image/*" className="hidden"
+                            disabled={subiendoFotoId !== null}
+                            onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; subirFotoMovimiento(mv, file) }} />
+                        </label>
+                      ) : null}
                     </div>
                   ))}
                 </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Visor de foto de evidencia */}
+      {verFoto && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-[60] p-4" onClick={() => setVerFoto(null)}>
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[95svh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <div className="sticky top-0 bg-white border-b border-gray-100 px-5 py-3 flex items-center justify-between rounded-t-2xl">
+              <div>
+                <p className="font-bold text-gray-800">{verFoto.mv.tipo === 'cargo' ? '↑ Cargo' : '↓ Abono'} de {fmt(verFoto.mv.monto)}</p>
+                <p className="text-xs text-gray-500">{fechaCorta(verFoto.mv.fecha)} · {verFoto.mv.registrado_por?.nombre}{verFoto.mv.observaciones ? ` · ${verFoto.mv.observaciones}` : ''}</p>
+              </div>
+              <button onClick={() => setVerFoto(null)} className="text-gray-400 hover:text-gray-600 text-2xl leading-none">✕</button>
+            </div>
+            <div className="p-4">
+              {verFoto.cargando ? <p className="text-center text-gray-400 py-12">Cargando foto…</p>
+                : verFoto.error ? <p className="text-center text-red-600 py-12">{verFoto.error}</p>
+                : <img src={verFoto.foto} alt="Evidencia" className="w-full rounded-lg" />}
+              {!verFoto.cargando && (
+                <label className="mt-3 inline-block text-xs text-indigo-600 hover:text-indigo-800 font-medium cursor-pointer">
+                  {subiendoFotoId === verFoto.mv.id_movimiento ? 'Subiendo…' : 'Cambiar foto'}
+                  <input type="file" accept="image/*" className="hidden" disabled={subiendoFotoId !== null}
+                    onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; subirFotoMovimiento(verFoto.mv, file) }} />
+                </label>
               )}
             </div>
           </div>

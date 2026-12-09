@@ -104,18 +104,51 @@ router.delete('/:id', auth, soloAdmin, async (req, res) => {
   }
 })
 
-// GET /api/mayoristas/:id/movimientos — historial, más reciente primero
+// Foto de evidencia: data URI de imagen, máx ~3 MB (el frontend la comprime antes)
+const fotoValida = foto => typeof foto === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(foto) && foto.length < 4_000_000
+
+// GET /api/mayoristas/:id/movimientos — historial, más reciente primero.
+// Sin la foto (pesada): solo `tiene_foto`; se pide aparte con GET .../foto
 router.get('/:id/movimientos', auth, soloAdmin, async (req, res) => {
   try {
     const id_mayorista = parseInt(req.params.id)
-    const movimientos = await prisma.movimientoMayorista.findMany({
-      where: { id_mayorista },
-      orderBy: { fecha: 'desc' },
-      include: { registrado_por: { select: { nombre: true } } }
-    })
-    res.json(movimientos)
+    const [movimientos, conFoto] = await Promise.all([
+      prisma.movimientoMayorista.findMany({
+        where: { id_mayorista },
+        orderBy: { fecha: 'desc' },
+        omit: { foto: true },
+        include: { registrado_por: { select: { nombre: true } } }
+      }),
+      prisma.movimientoMayorista.findMany({ where: { id_mayorista, foto: { not: null } }, select: { id_movimiento: true } }),
+    ])
+    const ids = new Set(conFoto.map(m => m.id_movimiento))
+    res.json(movimientos.map(m => ({ ...m, tiene_foto: ids.has(m.id_movimiento) })))
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener movimientos', detalle: error.message })
+  }
+})
+
+// GET /api/mayoristas/movimientos/:idMov/foto
+router.get('/movimientos/:idMov/foto', auth, soloAdmin, async (req, res) => {
+  try {
+    const m = await prisma.movimientoMayorista.findUnique({ where: { id_movimiento: parseInt(req.params.idMov) }, select: { foto: true } })
+    if (!m?.foto) return res.status(404).json({ error: 'Este movimiento no tiene foto' })
+    res.json({ foto: m.foto })
+  } catch (error) {
+    res.status(500).json({ error: 'Error al obtener la foto', detalle: error.message })
+  }
+})
+
+// PUT /api/mayoristas/movimientos/:idMov/foto — agregar o cambiar la foto
+// de un movimiento ya registrado (si se olvidó tomarla al momento)
+router.put('/movimientos/:idMov/foto', auth, soloAdmin, async (req, res) => {
+  try {
+    if (!fotoValida(req.body.foto)) return res.status(400).json({ error: 'Foto inválida o demasiado grande' })
+    await prisma.movimientoMayorista.update({ where: { id_movimiento: parseInt(req.params.idMov) }, data: { foto: req.body.foto } })
+    res.json({ ok: true })
+  } catch (error) {
+    if (error.code === 'P2025') return res.status(404).json({ error: 'Movimiento no encontrado' })
+    res.status(500).json({ error: 'Error al guardar la foto', detalle: error.message })
   }
 })
 
@@ -123,9 +156,10 @@ router.get('/:id/movimientos', auth, soloAdmin, async (req, res) => {
 router.post('/:id/movimientos', auth, soloAdmin, async (req, res) => {
   try {
     const id_mayorista = parseInt(req.params.id)
-    const { tipo, monto, fecha, observaciones } = req.body
+    const { tipo, monto, fecha, observaciones, foto } = req.body
 
     if (!['cargo', 'abono'].includes(tipo)) return res.status(400).json({ error: 'tipo debe ser "cargo" o "abono"' })
+    if (foto && !fotoValida(foto)) return res.status(400).json({ error: 'Foto inválida o demasiado grande' })
     const montoNum = parseFloat(monto)
     if (!montoNum || montoNum <= 0) return res.status(400).json({ error: 'El monto debe ser mayor a 0' })
 
@@ -145,14 +179,16 @@ router.post('/:id/movimientos', auth, soloAdmin, async (req, res) => {
           saldo_nuevo: saldoNuevo,
           fecha: fecha ? new Date(fecha + 'T12:00:00') : new Date(),
           observaciones: observaciones?.trim() || null,
+          foto: foto || null,
           id_usuario: req.usuario.id,
         },
+        omit: { foto: true },
         include: { registrado_por: { select: { nombre: true } } }
       })
 
       await tx.mayorista.update({ where: { id_mayorista }, data: { saldo_actual: saldoNuevo } })
 
-      return movimiento
+      return { ...movimiento, tiene_foto: !!foto }
     })
 
     res.status(201).json(resultado)

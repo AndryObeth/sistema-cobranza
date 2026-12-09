@@ -195,6 +195,10 @@ Cobradores y jefe_camioneta reciben datos filtrados por `rutas_asignadas` (array
 - Estados: `por_visitar → sin_anomalia | anomalia | no_realizada`; `anomalia → aclarada | confirmada` (solo admin, con nota); `por_visitar → cancelada` (solo admin).
 - Funciona sin señal: lista cacheada (`api-auditorias`) y el registro entra a la cola offline (`PUT_ARQUEO`).
 
+### Crédito Mayoristas (`/mayoristas`, modelos `Mayorista` y `MovimientoMayorista`)
+- Cuenta corriente por mayorista: `cargo` (se le fía) sube el saldo, `abono` lo baja. Solo admin.
+- **Foto de evidencia** (`MovimientoMayorista.foto`, data URI comprimido en el frontend, migración `20261209120000_foto_movimiento_mayorista`): al registrar un cargo se puede tomar foto de los productos que se lleva. El historial (`GET /mayoristas/:id/movimientos`) no trae la foto, solo `tiene_foto`; se pide con `GET /mayoristas/movimientos/:idMov/foto` y se agrega/cambia después con `PUT` a esa misma ruta (botón "+📷" en cargos sin foto).
+
 ### Préstamos a Empleados (`/prestamos-empleados`, modelos `PrestamoEmpleado` y `MovimientoPrestamoEmpleado`)
 - Misma mecánica que Crédito Mayoristas: una cuenta corriente por empleado; movimiento `prestamo` sube el saldo, `abono` lo baja. Sin interés. Solo administrador.
 - El empleado puede ligarse a un usuario del sistema (`id_usuario_empleado`, máximo una cuenta activa por usuario: los préstamos nuevos van a la misma cuenta) o registrarse solo con nombre si no tiene usuario (chofer, ayudante).

@@ -755,6 +755,9 @@ model MovimientoMayorista {
   saldo_nuevo    Decimal                 @db.Decimal(10, 2)
   fecha          DateTime                @default(now())
   observaciones  String?
+  // Foto de evidencia (data URI JPEG comprimido), p. ej. los productos que se
+  // llevan en un cargo. Se manda aparte (GET .../foto), no en el historial.
+  foto           String?
 
   id_usuario   Int
   registrado_por Usuario   @relation(fields: [id_usuario], references: [id_usuario])
