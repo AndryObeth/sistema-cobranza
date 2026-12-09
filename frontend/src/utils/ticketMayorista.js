@@ -11,7 +11,9 @@ function buildTicketMayoristaHtml(datos, recursos) {
     id_movimiento, fecha, monto, saldo_anterior, saldo_nuevo,
     mayorista_nombre, atendido_por, observaciones,
     titulo = 'Abono — Crédito Mayorista', etiqueta = 'Mayorista', prefijo = 'MAY',
+    tipo = 'abono', // 'prestamo' = comprobante de entrega con firma del solicitante
   } = datos
+  const esPrestamo = tipo === 'prestamo'
 
   const fmtMXN = (n) => `$${parseFloat(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`
   const f = new Date(fecha)
@@ -80,12 +82,12 @@ function buildTicketMayoristaHtml(datos, recursos) {
   <div class="row"><span>${esc(etiqueta)}:</span><span class="bold">${esc(mayorista_nombre)}</span></div>
 
   <div class="sep-das"></div>
-  <div class="monto-label">MONTO ABONADO</div>
+  <div class="monto-label">${esPrestamo ? 'MONTO PRESTADO' : 'MONTO ABONADO'}</div>
   <div class="monto-principal">${fmtMXN(monto)}</div>
 
   <div class="sep-das"></div>
-  <div class="row"><span>Saldo anterior:</span><span>${fmtMXN(saldo_anterior)}</span></div>
-  <div class="row"><span>Saldo restante:</span><span class="bold">${fmtMXN(saldo_nuevo)}</span></div>
+  <div class="row"><span>${esPrestamo ? 'Debía antes:' : 'Saldo anterior:'}</span><span>${fmtMXN(saldo_anterior)}</span></div>
+  <div class="row"><span>${esPrestamo ? 'Debe en total:' : 'Saldo restante:'}</span><span class="bold">${fmtMXN(saldo_nuevo)}</span></div>
 
   ${observaciones ? `
   <div class="sep-das"></div>
@@ -93,7 +95,18 @@ function buildTicketMayoristaHtml(datos, recursos) {
   ` : ''}
 
   <div class="sep-das"></div>
-  <div class="row"><span>Atendió:</span><span>${esc(atendido_por)}</span></div>
+  <div class="row"><span>${esPrestamo ? 'Entregó:' : 'Atendió:'}</span><span>${esc(atendido_por)}</span></div>
+
+  ${esPrestamo ? `
+  <div class="sep-sol"></div>
+  <div style="font-size:9px; text-align:justify; margin-top:3px;">
+    Recibí la cantidad de <b>${fmtMXN(monto)}</b> en calidad de préstamo, sin interés, y me comprometo a pagarla.
+  </div>
+  <div style="height:16mm;"></div>
+  <div style="border-top:1px solid #000; margin:0 3mm;"></div>
+  <div class="center" style="font-size:10px; margin-top:2px;">Firma del solicitante</div>
+  <div class="center bold" style="font-size:10px;">${esc(mayorista_nombre)}</div>
+  ` : ''}
 
   <div class="sep-sol"></div>
   <div class="pie">Conserve este comprobante</div>
@@ -135,6 +148,17 @@ function formatearTextoTicketMayorista(datos) {
   const horaStr  = f.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Mexico_City' })
   const folio = `${datos.prefijo || 'MAY'}-${String(datos.id_movimiento).padStart(6, '0')}`
   const nombre = (datos.mayorista_nombre || '').substring(0, 20)
+  const esPrestamo = datos.tipo === 'prestamo'
+  const firma = esPrestamo ? [
+    sep,
+    sinAcentos(`Recibi ${money(datos.monto)} en calidad`),
+    'de prestamo, sin interes, y me',
+    'comprometo a pagarlo.',
+    '', '', '',
+    center('______________________'),
+    center('Firma del solicitante'),
+    center(sinAcentos(nombre)),
+  ] : []
 
   return [
     sep,
@@ -146,14 +170,15 @@ function formatearTextoTicketMayorista(datos) {
     sep,
     row(`${datos.etiqueta || 'Mayorista'}:`, nombre),
     das,
-    center('MONTO ABONADO'),
+    center(esPrestamo ? 'MONTO PRESTADO' : 'MONTO ABONADO'),
     center(money(datos.monto)),
     das,
-    row('Saldo anterior:', money(datos.saldo_anterior)),
-    row('Saldo restante:', money(datos.saldo_nuevo)),
+    row(esPrestamo ? 'Debia antes:' : 'Saldo anterior:', money(datos.saldo_anterior)),
+    row(esPrestamo ? 'Debe en total:' : 'Saldo restante:', money(datos.saldo_nuevo)),
     ...(datos.observaciones ? [das, row('Nota:', datos.observaciones)] : []),
     das,
-    row('Atendio:', datos.atendido_por || ''),
+    row(esPrestamo ? 'Entrego:' : 'Atendio:', datos.atendido_por || ''),
+    ...firma,
     sep,
     center('Conserve este comprobante'),
     center(`Dudas: ${TELEFONO_EMPRESA_FMT}`),

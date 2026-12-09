@@ -20,6 +20,29 @@ const FORM_MOV_VACIO = { tipo: 'abono', monto: '', fecha: hoyISO(), observacione
 
 const INPUT = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500'
 
+// Datos del comprobante (abono, o préstamo con firma del solicitante)
+const datosTicket = (mv, nombre) => ({
+  id_movimiento:    mv.id_movimiento,
+  fecha:            mv.fecha,
+  monto:            mv.monto,
+  saldo_anterior:   mv.saldo_anterior,
+  saldo_nuevo:      mv.saldo_nuevo,
+  observaciones:    mv.observaciones,
+  mayorista_nombre: nombre,
+  atendido_por:     mv.registrado_por?.nombre || '',
+  tipo:     mv.tipo,
+  titulo:   mv.tipo === 'prestamo' ? 'Préstamo a empleado' : 'Abono — Préstamo a empleado',
+  etiqueta: 'Empleado',
+  prefijo:  'PRE',
+})
+
+// window.open debe ir directo en el clic (si no, el navegador bloquea el popup)
+const imprimir = (datos) => {
+  generarTicketMayorista(datos).catch(() => {
+    alert('El navegador bloqueó la ventana emergente. Habilítala para ver el comprobante.')
+  })
+}
+
 function fechaCorta(f) {
   return new Date(f).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: '2-digit', month: 'short', year: 'numeric' })
 }
@@ -43,6 +66,7 @@ export default function PrestamosEmpleados() {
   const [guardandoMov, setGuardandoMov] = useState(false)
   const [errorMov, setErrorMov] = useState('')
   const [ultimoAbonoTicket, setUltimoAbonoTicket] = useState(null)
+  const [ticketAlta, setTicketAlta] = useState(null) // comprobante del primer préstamo
 
   const [confirmBaja, setConfirmBaja] = useState(null)
 
@@ -81,7 +105,7 @@ export default function PrestamosEmpleados() {
     setError('')
     setModalAbierto(true)
   }
-  const cerrarModal = () => { setModalAbierto(false); setEditando(null); setForm(FORM_VACIO); setError('') }
+  const cerrarModal = () => { setModalAbierto(false); setEditando(null); setForm(FORM_VACIO); setError(''); setTicketAlta(null) }
 
   const elegirUsuario = (id) => {
     const u = usuarios.find(x => String(x.id_usuario) === id)
@@ -100,7 +124,14 @@ export default function PrestamosEmpleados() {
       if (editando) {
         await api.put(`/prestamos-empleados/${editando.id_prestamo_empleado}`, datos)
       } else {
-        await api.post('/prestamos-empleados', { ...datos, monto_inicial: form.monto_inicial || 0, fecha: form.fecha, observaciones: form.observaciones })
+        const res = await api.post('/prestamos-empleados', { ...datos, monto_inicial: form.monto_inicial || 0, fecha: form.fecha, observaciones: form.observaciones })
+        const mov = res.data.movimientos?.[0]
+        if (mov) {
+          // El modal se queda abierto para imprimir el comprobante a firmar
+          setTicketAlta(datosTicket(mov, res.data.nombre))
+          cargar()
+          return
+        }
       }
       cerrarModal()
       cargar()
@@ -156,21 +187,7 @@ export default function PrestamosEmpleados() {
       const saldoNuevo = parseFloat(res.data.saldo_nuevo)
       setDetalle(prev => ({ ...prev, saldo_actual: saldoNuevo }))
       setCuentas(prev => prev.map(c => c.id_prestamo_empleado === detalle.id_prestamo_empleado ? { ...c, saldo_actual: saldoNuevo, updated_at: new Date().toISOString() } : c))
-      if (formMov.tipo === 'abono') {
-        setUltimoAbonoTicket({
-          id_movimiento:    res.data.id_movimiento,
-          fecha:            res.data.fecha,
-          monto:            res.data.monto,
-          saldo_anterior:   res.data.saldo_anterior,
-          saldo_nuevo:      res.data.saldo_nuevo,
-          observaciones:    res.data.observaciones,
-          mayorista_nombre: detalle.nombre,
-          atendido_por:     res.data.registrado_por?.nombre || '',
-          titulo:   'Abono — Préstamo a empleado',
-          etiqueta: 'Empleado',
-          prefijo:  'PRE',
-        })
-      }
+      setUltimoAbonoTicket(datosTicket(res.data, detalle.nombre))
       setFormMov({ ...FORM_MOV_VACIO, fecha: hoyISO() })
     } catch (err) {
       setErrorMov(err.response?.data?.error || 'Error al registrar el movimiento')
@@ -179,11 +196,6 @@ export default function PrestamosEmpleados() {
     }
   }
 
-  const verComprobante = () => {
-    generarTicketMayorista(ultimoAbonoTicket).catch(() => {
-      alert('El navegador bloqueó la ventana emergente. Habilítala para ver el comprobante.')
-    })
-  }
 
   return (
     <Layout>
@@ -281,6 +293,26 @@ export default function PrestamosEmpleados() {
               <h3 className="text-lg font-bold text-gray-800">{editando ? 'Editar empleado' : 'Nuevo préstamo'}</h3>
               <button onClick={cerrarModal} className="text-gray-400 hover:text-gray-600 text-2xl leading-none">✕</button>
             </div>
+            {ticketAlta ? (
+              <div className="px-6 py-6 space-y-4 text-center">
+                <p className="text-4xl">✅</p>
+                <p className="font-semibold text-gray-800">Préstamo de {fmt(ticketAlta.monto)} registrado a {ticketAlta.mayorista_nombre}</p>
+                <p className="text-sm text-gray-500">Imprime el comprobante y pide al empleado que lo firme. Se puede reimprimir desde su historial (🖨️).</p>
+                <div className="flex flex-col sm:flex-row gap-2 justify-center">
+                  <button type="button" onClick={() => imprimir(ticketAlta)}
+                    className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-semibold text-sm">
+                    🖨️ Imprimir comprobante para firma
+                  </button>
+                  {'share' in navigator && (
+                    <button type="button" onClick={() => compartirTicketMayorista(ticketAlta)}
+                      className="px-4 py-2.5 bg-white border border-emerald-300 hover:bg-emerald-50 text-emerald-800 rounded-xl font-semibold text-sm">
+                      📲 RawBT
+                    </button>
+                  )}
+                </div>
+                <button type="button" onClick={cerrarModal} className="text-sm text-gray-500 hover:text-gray-700 underline">Cerrar</button>
+              </div>
+            ) : (<>
             <div className="px-6 py-5 space-y-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Empleado</label>
@@ -334,6 +366,7 @@ export default function PrestamosEmpleados() {
                 {guardando ? 'Guardando...' : editando ? 'Guardar cambios' : 'Registrar préstamo'}
               </button>
             </div>
+            </>)}
           </div>
         </div>
       )}
@@ -405,9 +438,11 @@ export default function PrestamosEmpleados() {
               </button>
               {ultimoAbonoTicket && (
                 <div className="mt-2 bg-green-50 border border-green-300 rounded-xl p-3 flex items-center justify-between gap-2 flex-wrap">
-                  <p className="text-sm text-green-800 font-medium">✅ Abono registrado</p>
+                  <p className="text-sm text-green-800 font-medium">
+                    {ultimoAbonoTicket.tipo === 'prestamo' ? '✅ Préstamo registrado — imprime el comprobante para que lo firme' : '✅ Abono registrado'}
+                  </p>
                   <div className="flex gap-2">
-                    <button type="button" onClick={verComprobante}
+                    <button type="button" onClick={() => imprimir(ultimoAbonoTicket)}
                       className="text-xs px-3 py-1.5 bg-white border border-green-300 hover:bg-green-100 text-green-800 rounded-lg font-semibold">
                       🖨️ Ver comprobante
                     </button>
@@ -443,6 +478,8 @@ export default function PrestamosEmpleados() {
                         </p>
                       </div>
                       <p className="text-xs text-gray-500 shrink-0">Saldo: {fmt(mv.saldo_nuevo)}</p>
+                      <button type="button" onClick={() => imprimir(datosTicket(mv, detalle.nombre))} title="Reimprimir comprobante"
+                        className="shrink-0 text-gray-400 hover:text-gray-700 text-sm px-1">🖨️</button>
                     </div>
                   ))}
                 </div>

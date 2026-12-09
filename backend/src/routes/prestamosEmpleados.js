@@ -93,7 +93,12 @@ router.post('/', auth, soloAdmin, async (req, res) => {
           },
         })
       }
-      return tx.prestamoEmpleado.findUnique({ where: { id_prestamo_empleado: creada.id_prestamo_empleado }, include: INCLUDE })
+      // Incluye el movimiento inicial: la pantalla lo usa para imprimir el
+      // comprobante del préstamo con la firma del solicitante
+      return tx.prestamoEmpleado.findUnique({
+        where: { id_prestamo_empleado: creada.id_prestamo_empleado },
+        include: { ...INCLUDE, movimientos: { include: { registrado_por: { select: { nombre: true } } } } },
+      })
     })
     res.status(201).json(cuenta)
   } catch (error) {

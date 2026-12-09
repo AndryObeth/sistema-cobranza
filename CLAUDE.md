@@ -200,7 +200,7 @@ Cobradores y jefe_camioneta reciben datos filtrados por `rutas_asignadas` (array
 - El empleado puede ligarse a un usuario del sistema (`id_usuario_empleado`, máximo una cuenta activa por usuario: los préstamos nuevos van a la misma cuenta) o registrarse solo con nombre si no tiene usuario (chofer, ayudante).
 - Los abonos se capturan a mano (efectivo, "descontado de su comisión", etc. en observaciones): **no** se descuentan solos de cortes ni comisiones.
 - Un abono no puede pasar de lo que debe; la baja solo se permite con saldo en $0.
-- Comprobante de abono: reutiliza `utils/ticketMayorista.js` con `titulo`/`etiqueta`/`prefijo` (`PRE-`).
+- Comprobantes: reutiliza `utils/ticketMayorista.js` con `titulo`/`etiqueta`/`prefijo` (`PRE-`). Con `tipo: 'prestamo'` el ticket dice "MONTO PRESTADO" y agrega leyenda "Recibí… me comprometo a pagarla" con **línea de firma del solicitante**. Al dar de alta el primer préstamo el modal se queda abierto con el botón de imprimir (el `POST /` devuelve `movimientos`); también sale tras cada préstamo nuevo, y cualquier movimiento se reimprime con 🖨️ en el historial.
 - Migración `20261208180000_prestamos_empleados`. Las relaciones con `Usuario` cuentan como historial en `DELETE /usuarios/:id`.
 
 ### Comentarios de cobranza
