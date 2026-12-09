@@ -15,6 +15,28 @@ const SELECT_USUARIO = {
   fecha_creacion: true
 }
 
+// Crear/editar/borrar usuarios y cambiar contraseñas: solo administrador.
+// (Antes no se verificaba: cualquier usuario con sesión podía hacerlo
+// llamando a la API directo, aunque la pantalla solo la viera el admin.)
+const soloAdmin = (req, res) => {
+  if (req.usuario.rol === 'administrador') return false
+  res.status(403).json({ error: 'Solo el administrador puede administrar usuarios' })
+  return true
+}
+
+// Todo lo que puede colgar de un usuario. Si tiene cualquiera de estos, no se
+// borra (se perdería quién vendió/cobró/aprobó): se desactiva.
+const RELACIONES = {
+  ventas_como_vendedor: 'ventas como vendedor', ventas_como_cobrador: 'ventas como cobrador',
+  ventas_como_jefe_camioneta: 'ventas como jefe de camioneta', clientes_registrados: 'clientes registrados',
+  pagos_registrados: 'pagos', seguimientos: 'visitas/seguimientos', comisiones_vendedor: 'comisiones de vendedor',
+  comisiones_cobrador: 'comisiones de cobrador', cortes_cobrador: 'cortes de cobrador', cortes_vendedor: 'cortes de vendedor',
+  utilidades_contado: 'utilidades de contado', cuentas_visitadas: 'primeras visitas', cuentas_aprobadas: 'cuentas aprobadas',
+  auditorias_como_cobrador: 'arqueos (como cobrador)', auditorias_como_supervisor: 'arqueos (como supervisor)',
+  auditorias_resueltas: 'arqueos resueltos', lista_negra_registros: 'registros en Lista Negra',
+  mayoristas_registrados: 'mayoristas', movimientos_mayoristas_registrados: 'movimientos de mayoristas',
+}
+
 // GET /api/usuarios — listar todos (activos e inactivos); ?rol=vendedor para filtrar
 router.get('/', auth, async (req, res) => {
   try {
@@ -34,6 +56,7 @@ router.get('/', auth, async (req, res) => {
 // POST /api/usuarios — crear nuevo usuario
 router.post('/', auth, async (req, res) => {
   try {
+    if (soloAdmin(req, res)) return
     const { nombre, usuario, contrasena, rol, rutas_asignadas } = req.body
 
     const existe = await prisma.usuario.findUnique({ where: { usuario } })
@@ -143,6 +166,7 @@ router.get('/ubicaciones', auth, async (req, res) => {
 // PUT /api/usuarios/:id — editar datos del usuario
 router.put('/:id', auth, async (req, res) => {
   try {
+    if (soloAdmin(req, res)) return
     const id = parseInt(req.params.id)
     const { nombre, usuario, rol, rutas_asignadas, activo } = req.body
 
@@ -176,6 +200,7 @@ router.put('/:id', auth, async (req, res) => {
 // PUT /api/usuarios/:id/password — cambiar contraseña
 router.put('/:id/password', auth, async (req, res) => {
   try {
+    if (soloAdmin(req, res)) return
     const id = parseInt(req.params.id)
     const { nueva_contrasena } = req.body
 
@@ -191,6 +216,37 @@ router.put('/:id/password', auth, async (req, res) => {
     res.json({ mensaje: 'Contraseña actualizada correctamente' })
   } catch (error) {
     res.status(500).json({ error: 'Error al cambiar contraseña', detalle: error.message })
+  }
+})
+
+// DELETE /api/usuarios/:id — borra un usuario SOLO si no tiene historial
+// (ej. uno creado por error o de prueba). Con historial se rechaza y hay que
+// desactivarlo: borrarlo dejaría ventas/pagos/cortes sin saber de quién son.
+router.delete('/:id', auth, async (req, res) => {
+  try {
+    if (soloAdmin(req, res)) return
+    const id = parseInt(req.params.id)
+    if (id === req.usuario.id) return res.status(400).json({ error: 'No puedes eliminar tu propio usuario' })
+
+    const u = await prisma.usuario.findUnique({
+      where: { id_usuario: id },
+      select: { nombre: true, _count: { select: Object.fromEntries(Object.keys(RELACIONES).map(k => [k, true])) } },
+    })
+    if (!u) return res.status(404).json({ error: 'Usuario no encontrado' })
+
+    const tiene = Object.entries(u._count).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${RELACIONES[k]}`)
+    if (tiene.length) {
+      return res.status(400).json({
+        error: `${u.nombre} no se puede eliminar porque tiene historial (${tiene.join(', ')}). Desactívalo para que ya no pueda entrar.`,
+        puede_desactivar: true,
+      })
+    }
+
+    await prisma.usuario.delete({ where: { id_usuario: id } })
+    res.json({ mensaje: `Usuario ${u.nombre} eliminado` })
+  } catch (error) {
+    if (error.code === 'P2003') return res.status(400).json({ error: 'Este usuario tiene registros ligados; desactívalo en lugar de eliminarlo', puede_desactivar: true })
+    res.status(500).json({ error: 'Error al eliminar usuario', detalle: error.message })
   }
 })
 

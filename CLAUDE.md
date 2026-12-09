@@ -117,7 +117,7 @@ El middleware `auth.js` solo usa el JWT para probar identidad (`decoded.id`); en
 | POST | `/api/cuentas/:id/cancelar` | Admin/supervisor. `motivo`, `notas`, `enviar_mp` opcional (manda a Lista Negra con saldo y último abono) |
 | GET/POST/PUT/DELETE | `/api/lista-negra` | GET todos los roles; escritura solo admin (DELETE = baja lógica) |
 | GET/POST/PUT | `/api/productos` | |
-| GET/POST/PUT | `/api/usuarios` | |
+| GET/POST/PUT/DELETE | `/api/usuarios` | Escritura solo admin (antes no se verificaba rol). DELETE solo borra usuarios sin historial (ventas, pagos, cortes, arqueos…); con historial responde `puede_desactivar` y la pantalla ofrece desactivarlo. Las contraseñas son bcrypt: no se pueden ver, solo cambiar (la pantalla muestra una vez la recién puesta para copiar/enviar) |
 | GET | `/api/dashboard/resumen` | KPIs del día |
 | GET/POST | `/api/cortes` | Cortes cobrador y vendedor |
 | GET | `/api/cortes/cobrador/resumen/:id_cobrador?fecha_inicio&fecha_fin` | Sin parámetros = semana actual (lun-dom, calculada en horario México); con parámetros = rango libre |

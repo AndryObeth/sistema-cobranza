@@ -46,6 +46,11 @@ export default function Usuarios() {
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState('')
   const [rutasDisponibles, setRutasDisponibles] = useState([])
+  const [verInactivos, setVerInactivos] = useState(false)
+  const [verPass, setVerPass] = useState(false)
+  // Contraseña recién puesta: se muestra UNA vez para copiarla/enviarla.
+  // Después no se puede volver a ver (se guarda encriptada).
+  const [credenciales, setCredenciales] = useState(null)
 
   useEffect(() => { cargarUsuarios(); cargarRutasDisponibles() }, [])
 
@@ -105,6 +110,7 @@ export default function Usuarios() {
 
   const cerrarModal = () => {
     setModalAbierto(false)
+    setVerPass(false)
     setError('')
     setForm(formVacio)
     setNuevaContrasena('')
@@ -139,6 +145,8 @@ export default function Usuarios() {
           rutas_asignadas: form.rutas_asignadas,
         })
       }
+      const passPuesta = modoEdicion ? nuevaContrasena.trim() : form.contrasena
+      if (passPuesta) setCredenciales({ nombre: form.nombre, usuario: form.usuario, contrasena: passPuesta, nueva: !modoEdicion })
       cerrarModal()
       cargarUsuarios()
     } catch (err) {
@@ -148,7 +156,36 @@ export default function Usuarios() {
     }
   }
 
-  const usuariosFiltrados = usuarios.filter(u =>
+  const eliminar = async () => {
+    const u = usuarioEditando
+    if (!confirm(`¿Eliminar a ${u.nombre} (${u.usuario})? No se puede deshacer.`)) return
+    setGuardando(true); setError('')
+    try {
+      await api.delete(`/usuarios/${u.id_usuario}`, { timeout: 15000 })
+      cerrarModal()
+      cargarUsuarios()
+    } catch (err) {
+      const d = err.response?.data
+      if (d?.puede_desactivar && u.activo) {
+        if (confirm(`${d.error}\n\n¿Desactivarlo ahora?`)) {
+          try {
+            await api.put(`/usuarios/${u.id_usuario}`, { activo: false })
+            cerrarModal(); cargarUsuarios()
+            return
+          } catch (e2) { setError(e2.response?.data?.error || 'No se pudo desactivar') }
+        } else setError(d.error)
+      } else setError(d?.error || 'No se pudo eliminar (revisa tu conexión)')
+    } finally { setGuardando(false) }
+  }
+
+  const textoCredenciales = c => `Novedades Cancún - acceso al sistema\nUsuario: ${c.usuario}\nContraseña: ${c.contrasena}\n${window.location.origin}`
+  const copiarCredenciales = async () => {
+    try { await navigator.clipboard.writeText(textoCredenciales(credenciales)); alert('Copiado') }
+    catch { alert('No se pudo copiar; anótala a mano') }
+  }
+
+  const inactivos = usuarios.filter(u => !u.activo).length
+  const usuariosFiltrados = usuarios.filter(u => verInactivos || u.activo).filter(u =>
     incluyeTexto(u.nombre, busqueda) ||
     incluyeTexto(u.usuario, busqueda) ||
     incluyeTexto(u.rol, busqueda)
@@ -170,8 +207,24 @@ export default function Usuarios() {
         </button>
       </div>
 
+      {credenciales && (
+        <div className="mb-4 bg-green-50 border border-green-300 rounded-2xl p-4 text-sm text-green-900">
+          <div className="flex items-start justify-between gap-2">
+            <p className="font-semibold">🔑 {credenciales.nueva ? 'Usuario creado' : 'Contraseña cambiada'}: {credenciales.nombre}</p>
+            <button onClick={() => setCredenciales(null)} className="text-green-700 hover:text-green-900">✕</button>
+          </div>
+          <p className="mt-1">Usuario: <span className="font-mono font-bold">{credenciales.usuario}</span> · Contraseña: <span className="font-mono font-bold">{credenciales.contrasena}</span></p>
+          <p className="text-xs text-green-700 mt-1">Cópiala o envíala ahora: por seguridad se guarda encriptada y después ya no se puede volver a ver (solo cambiarla).</p>
+          <div className="flex gap-2 mt-3">
+            <button onClick={copiarCredenciales} className="px-3 py-1.5 bg-white border border-green-400 rounded-lg text-xs font-medium hover:bg-green-100">📋 Copiar</button>
+            <a href={`https://wa.me/?text=${encodeURIComponent(textoCredenciales(credenciales))}`} target="_blank" rel="noopener noreferrer"
+              className="px-3 py-1.5 bg-green-600 text-white rounded-lg text-xs font-medium hover:bg-green-700">📲 Enviar por WhatsApp</a>
+          </div>
+        </div>
+      )}
+
       {/* Buscador */}
-      <div className="mb-4">
+      <div className="mb-4 space-y-2">
         <input
           type="text"
           placeholder="Buscar por nombre, usuario o rol..."
@@ -179,6 +232,12 @@ export default function Usuarios() {
           onChange={e => setBusqueda(e.target.value)}
           className="w-full border border-gray-300 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
+        {inactivos > 0 && (
+          <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer w-fit">
+            <input type="checkbox" checked={verInactivos} onChange={e => setVerInactivos(e.target.checked)} />
+            Mostrar inactivos ({inactivos})
+          </label>
+        )}
       </div>
 
       {cargando ? (
@@ -272,8 +331,8 @@ export default function Usuarios() {
 
       {/* Modal */}
       {modalAbierto && (
-        <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6">
+        <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-6">
               <h3 className="text-lg font-bold text-gray-800">
                 {modoEdicion ? 'Editar usuario' : 'Nuevo usuario'}
@@ -305,12 +364,16 @@ export default function Usuarios() {
               {!modoEdicion && (
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Contraseña *</label>
-                  <input
-                    type="password" required
-                    value={form.contrasena}
-                    onChange={e => setForm({ ...form, contrasena: e.target.value })}
-                    className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
+                  <div className="relative">
+                    <input
+                      type={verPass ? 'text' : 'password'} required
+                      value={form.contrasena}
+                      onChange={e => setForm({ ...form, contrasena: e.target.value })}
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 pr-10 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    <button type="button" onClick={() => setVerPass(v => !v)} title={verPass ? 'Ocultar' : 'Ver'}
+                      className="absolute inset-y-0 right-0 px-3 text-gray-500 hover:text-gray-700">{verPass ? '🙈' : '👁'}</button>
+                  </div>
                 </div>
               )}
 
@@ -319,13 +382,18 @@ export default function Usuarios() {
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Nueva contraseña <span className="text-gray-400 font-normal">(dejar vacío para no cambiar)</span>
                   </label>
-                  <input
-                    type="password"
-                    value={nuevaContrasena}
-                    onChange={e => setNuevaContrasena(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
+                  <div className="relative">
+                    <input
+                      type={verPass ? 'text' : 'password'}
+                      value={nuevaContrasena}
+                      onChange={e => setNuevaContrasena(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 pr-10 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    <button type="button" onClick={() => setVerPass(v => !v)} title={verPass ? 'Ocultar' : 'Ver'}
+                      className="absolute inset-y-0 right-0 px-3 text-gray-500 hover:text-gray-700">{verPass ? '🙈' : '👁'}</button>
+                  </div>
+                  <p className="text-xs text-gray-400 mt-1">La contraseña actual no se puede ver (se guarda encriptada). Si el usuario la olvidó, ponle una nueva aquí.</p>
                 </div>
               )}
 
@@ -402,6 +470,12 @@ export default function Usuarios() {
                   {guardando ? 'Guardando...' : modoEdicion ? 'Guardar cambios' : 'Guardar usuario'}
                 </button>
               </div>
+              {modoEdicion && (
+                <button type="button" onClick={eliminar} disabled={guardando}
+                  className="w-full text-xs text-red-600 hover:text-red-800 font-medium pt-1 disabled:opacity-50">
+                  🗑️ Eliminar usuario
+                </button>
+              )}
             </form>
           </div>
         </div>
