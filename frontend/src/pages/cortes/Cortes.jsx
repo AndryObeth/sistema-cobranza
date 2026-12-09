@@ -3,6 +3,7 @@ import { useAuth } from '../../context/AuthContext'
 import api from '../../api'
 import Layout from '../../components/Layout'
 import { imprimirTicketCorteCobrador } from '../../components/TicketCorteCobrador'
+import TabDepositos from './TabDepositos.jsx'
 
 const fmt = n => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(n || 0)
 const fmtFecha = f => f ? new Date(f).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City' }) : '—'
@@ -1107,6 +1108,8 @@ export default function Cortes() {
   const [tab, setTab] = useState('cobrador')
   // El corte de vendedor (pago de comisiones) es solo admin/supervisor
   const puedeVerVendedor = ['administrador', 'supervisor_cobranza'].includes(usuario?.rol)
+  // Recibos de depósito: solo administrador
+  const puedeVerDepositos = usuario?.rol === 'administrador'
 
   return (
     <Layout>
@@ -1137,11 +1140,22 @@ export default function Cortes() {
             >
               💰 Corte vendedor
             </button>
+            {puedeVerDepositos && (
+              <button
+                onClick={() => setTab('depositos')}
+                className={`px-4 py-2 text-sm rounded-md font-medium transition ${
+                  tab === 'depositos' ? 'bg-white shadow text-blue-700' : 'text-gray-600 hover:text-gray-800'
+                }`}
+              >
+                🏦 Depósitos
+              </button>
+            )}
           </div>
         )}
 
         {(tab === 'cobrador' || !puedeVerVendedor) && <TabCobrador usuario={usuario} />}
         {tab === 'vendedor' && puedeVerVendedor && <TabVendedor />}
+        {tab === 'depositos' && puedeVerDepositos && <TabDepositos />}
       </div>
     </Layout>
   )

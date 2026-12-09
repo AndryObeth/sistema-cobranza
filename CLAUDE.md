@@ -195,6 +195,12 @@ Cobradores y jefe_camioneta reciben datos filtrados por `rutas_asignadas` (array
 - Estados: `por_visitar → sin_anomalia | anomalia | no_realizada`; `anomalia → aclarada | confirmada` (solo admin, con nota); `por_visitar → cancelada` (solo admin).
 - Funciona sin señal: lista cacheada (`api-auditorias`) y el registro entra a la cola offline (`PUT_ARQUEO`).
 
+### Depósitos — recibos (`Cortes → 🏦 Depósitos`, modelo `ReciboDeposito`)
+- Reemplaza el talonario físico "He recibido de / Importe / Cantidad con letra / En concepto de". Solo administrador (`/api/depositos`: GET con `q`/`desde`/`hasta`, POST, `PUT /:id/cancelar` con motivo).
+- Folio = `id_recibo` (consecutivo desde 0001). No se borran, se **cancelan** (quedan con sello CANCELADO) para que no haya huecos en la numeración.
+- Impresión (`utils/reciboDeposito.js`): hoja carta con **original y copia** (línea para recortar, firmas Entregó/Recibió), ticket 58mm y texto RawBT. Importe con letra con `utils/numeroALetras.js`. Datos fiscales/dirección de la empresa en `EMPRESA` del mismo archivo.
+- Migración `20261209180000_recibos_deposito`.
+
 ### Crédito Mayoristas (`/mayoristas`, modelos `Mayorista` y `MovimientoMayorista`)
 - Cuenta corriente por mayorista: `cargo` (se le fía) sube el saldo, `abono` lo baja. Solo admin.
 - **Foto de evidencia** (`MovimientoMayorista.foto`, data URI comprimido en el frontend, migración `20261209120000_foto_movimiento_mayorista`): al registrar un cargo se puede tomar foto de los productos que se lleva. El historial (`GET /mayoristas/:id/movimientos`) no trae la foto, solo `tiene_foto`; se pide con `GET /mayoristas/movimientos/:idMov/foto` y se agrega/cambia después con `PUT` a esa misma ruta (botón "+📷" en cargos sin foto).

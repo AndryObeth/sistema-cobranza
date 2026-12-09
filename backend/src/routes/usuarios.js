@@ -37,6 +37,7 @@ const RELACIONES = {
   mayoristas_registrados: 'mayoristas', movimientos_mayoristas_registrados: 'movimientos de mayoristas',
   prestamos_como_empleado: 'préstamos a su nombre', prestamos_registrados: 'préstamos registrados',
   movimientos_prestamos_registrados: 'movimientos de préstamos',
+  recibos_deposito_registrados: 'recibos de depósito',
 }
 
 // GET /api/usuarios — listar todos (activos e inactivos); ?rol=vendedor para filtrar

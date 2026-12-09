@@ -1,0 +1,218 @@
+import { useState, useEffect } from 'react'
+import api from '../../api.js'
+import { numeroALetras } from '../../utils/numeroALetras.js'
+import { imprimirReciboHoja, imprimirReciboTicket, compartirRecibo, folioRecibo } from '../../utils/reciboDeposito.js'
+
+// Cortes → Depósitos: recibos de dinero recibido con folio consecutivo.
+// Reemplaza el talonario físico. Solo administrador.
+
+const fmt = n => `$${parseFloat(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+const hoyISO = () => new Date().toLocaleDateString('sv-SE')
+const FORM_VACIO = { recibido_de: '', importe: '', concepto: '', fecha: hoyISO() }
+const INPUT = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500'
+
+const fechaCorta = f => new Date(f).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'America/Mexico_City' })
+
+const popupBloqueado = () => alert('El navegador bloqueó la ventana emergente. Habilítala para imprimir el recibo.')
+
+function BotonesImprimir({ r, chico }) {
+  const cls = chico
+    ? 'text-xs px-2 py-1 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-lg font-medium'
+    : 'text-sm px-3 py-2 bg-white border border-blue-300 hover:bg-blue-50 text-blue-800 rounded-lg font-semibold'
+  return (
+    <div className="flex gap-2 flex-wrap">
+      <button type="button" className={cls} onClick={() => imprimirReciboHoja(r).catch(popupBloqueado)}>📄 Hoja</button>
+      <button type="button" className={cls} onClick={() => imprimirReciboTicket(r).catch(popupBloqueado)}>🧾 Ticket</button>
+      {'share' in navigator && <button type="button" className={cls} onClick={() => compartirRecibo(r)}>📲 RawBT</button>}
+    </div>
+  )
+}
+
+export default function TabDepositos() {
+  const [recibos, setRecibos] = useState([])
+  const [cargando, setCargando] = useState(true)
+  const [busqueda, setBusqueda] = useState('')
+  const [desde, setDesde] = useState('')
+  const [hasta, setHasta] = useState('')
+  const [usuarios, setUsuarios] = useState([])
+
+  const [form, setForm] = useState(FORM_VACIO)
+  const [guardando, setGuardando] = useState(false)
+  const [error, setError] = useState('')
+  const [recienCreado, setRecienCreado] = useState(null)
+
+  const [cancelando, setCancelando] = useState(null) // recibo a cancelar
+  const [motivo, setMotivo] = useState('')
+  const [errorCancelar, setErrorCancelar] = useState('')
+
+  const cargar = async () => {
+    setCargando(true)
+    try {
+      const res = await api.get('/depositos', { params: { q: busqueda.trim() || undefined, desde: desde || undefined, hasta: hasta || undefined } })
+      setRecibos(res.data)
+    } catch {
+      setRecibos([])
+    } finally {
+      setCargando(false)
+    }
+  }
+
+  useEffect(() => {
+    api.get('/usuarios').then(r => setUsuarios(r.data.filter(u => u.activo))).catch(() => {})
+  }, [])
+
+  // Búsqueda con pequeña espera para no pedir en cada tecla
+  useEffect(() => {
+    const t = setTimeout(cargar, 300)
+    return () => clearTimeout(t)
+  }, [busqueda, desde, hasta])
+
+  const guardar = async () => {
+    const importe = parseFloat(form.importe)
+    if (!form.recibido_de.trim()) { setError('Escribe de quién se recibe'); return }
+    if (!importe || importe <= 0) { setError('El importe debe ser mayor a 0'); return }
+    if (!form.concepto.trim()) { setError('Escribe el concepto'); return }
+    setGuardando(true)
+    setError('')
+    try {
+      const res = await api.post('/depositos', { ...form, importe })
+      setRecienCreado(res.data)
+      setRecibos(prev => [res.data, ...prev])
+      setForm({ ...FORM_VACIO, fecha: hoyISO() })
+    } catch (err) {
+      setError(err.response?.data?.error || 'Error al guardar el recibo')
+    } finally {
+      setGuardando(false)
+    }
+  }
+
+  const confirmarCancelar = async () => {
+    if (!motivo.trim()) { setErrorCancelar('Escribe el motivo'); return }
+    try {
+      const res = await api.put(`/depositos/${cancelando.id_recibo}/cancelar`, { motivo })
+      setRecibos(prev => prev.map(r => r.id_recibo === res.data.id_recibo ? res.data : r))
+      if (recienCreado?.id_recibo === res.data.id_recibo) setRecienCreado(null)
+      setCancelando(null)
+    } catch (err) {
+      setErrorCancelar(err.response?.data?.error || 'Error al cancelar')
+    }
+  }
+
+  const vigentes = recibos.filter(r => !r.cancelado)
+  const total = vigentes.reduce((s, r) => s + parseFloat(r.importe), 0)
+  const importeNum = parseFloat(form.importe)
+
+  return (
+    <div className="space-y-6">
+      {/* Nuevo recibo */}
+      <div className="bg-white rounded-2xl shadow p-5">
+        <h2 className="font-bold text-gray-800 mb-1">Nuevo recibo de depósito</h2>
+        <p className="text-xs text-gray-500 mb-4">El folio se asigna solo al guardar. Después puedes imprimirlo en hoja (original y copia) o en ticket.</p>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div className="sm:col-span-2">
+            <label className="block text-sm font-medium text-gray-700 mb-1">He recibido de</label>
+            <input list="depositos-usuarios" value={form.recibido_de} onChange={e => setForm(f => ({ ...f, recibido_de: e.target.value }))}
+              placeholder="Nombre de quien entrega el dinero" className={INPUT} />
+            <datalist id="depositos-usuarios">
+              {usuarios.map(u => <option key={u.id_usuario} value={u.nombre.trim()} />)}
+            </datalist>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Importe</label>
+            <input type="number" step="0.01" min="0" inputMode="decimal" value={form.importe}
+              onChange={e => setForm(f => ({ ...f, importe: e.target.value }))} placeholder="0.00" className={INPUT} />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Fecha</label>
+            <input type="date" value={form.fecha} max={hoyISO()} onChange={e => setForm(f => ({ ...f, fecha: e.target.value }))} className={INPUT} />
+          </div>
+          {importeNum > 0 && (
+            <p className="sm:col-span-2 text-xs text-gray-600 bg-gray-50 rounded-lg px-3 py-2">
+              <span className="font-semibold">Cantidad con letra:</span> {numeroALetras(importeNum)}
+            </p>
+          )}
+          <div className="sm:col-span-2">
+            <label className="block text-sm font-medium text-gray-700 mb-1">En concepto de</label>
+            <textarea rows={2} value={form.concepto} onChange={e => setForm(f => ({ ...f, concepto: e.target.value }))}
+              placeholder="Ej. Depósito de cobranza semana 1–7 dic, ruta E" className={`${INPUT} resize-none`} />
+          </div>
+        </div>
+        {error && <p className="text-red-600 text-sm bg-red-50 rounded-lg px-3 py-2 mt-3">{error}</p>}
+        <button onClick={guardar} disabled={guardando}
+          className="mt-4 w-full sm:w-auto px-6 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white py-2.5 rounded-xl font-semibold text-sm transition">
+          {guardando ? 'Guardando...' : 'Guardar recibo'}
+        </button>
+
+        {recienCreado && (
+          <div className="mt-4 bg-green-50 border border-green-300 rounded-xl p-4">
+            <p className="text-sm text-green-800 font-semibold mb-2">
+              ✅ Recibo N° {folioRecibo(recienCreado.id_recibo)} guardado — {fmt(recienCreado.importe)} de {recienCreado.recibido_de}
+            </p>
+            <BotonesImprimir r={recienCreado} />
+          </div>
+        )}
+      </div>
+
+      {/* Historial */}
+      <div className="bg-white rounded-2xl shadow p-5">
+        <div className="flex items-start justify-between gap-3 flex-wrap mb-4">
+          <h2 className="font-bold text-gray-800">Recibos</h2>
+          <p className="text-sm text-gray-600">
+            {vigentes.length} recibo{vigentes.length !== 1 ? 's' : ''} · <span className="font-semibold text-gray-800">{fmt(total)}</span>
+          </p>
+        </div>
+        <div className="grid sm:grid-cols-3 gap-2 mb-4">
+          <input value={busqueda} onChange={e => setBusqueda(e.target.value)} placeholder="Buscar folio, nombre o concepto" className={INPUT} />
+          <input type="date" value={desde} onChange={e => setDesde(e.target.value)} className={INPUT} title="Desde" />
+          <input type="date" value={hasta} onChange={e => setHasta(e.target.value)} className={INPUT} title="Hasta" />
+        </div>
+
+        {cargando ? (
+          <p className="text-center text-gray-400 py-10 text-sm">Cargando...</p>
+        ) : recibos.length === 0 ? (
+          <p className="text-center text-gray-400 py-10 text-sm">No hay recibos{busqueda || desde || hasta ? ' con ese filtro' : ' todavía'}</p>
+        ) : (
+          <div className="divide-y divide-gray-100">
+            {recibos.map(r => (
+              <div key={r.id_recibo} className={`py-3 flex flex-col sm:flex-row sm:items-center gap-2 ${r.cancelado ? 'opacity-60' : ''}`}>
+                <div className="flex items-start gap-3 flex-1 min-w-0">
+                  <span className="shrink-0 font-mono font-bold text-red-700 text-sm pt-0.5">N° {folioRecibo(r.id_recibo)}</span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-gray-800">
+                      <span className={r.cancelado ? 'line-through' : ''}>{fmt(r.importe)}</span> · {r.recibido_de}
+                      {r.cancelado && <span className="ml-2 text-xs font-bold text-red-600">CANCELADO</span>}
+                    </p>
+                    <p className="text-xs text-gray-500 truncate">{fechaCorta(r.fecha)} · {r.concepto}</p>
+                    {r.cancelado && <p className="text-xs text-red-500">Motivo: {r.motivo_cancelacion}</p>}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 sm:shrink-0">
+                  <BotonesImprimir r={r} chico />
+                  {!r.cancelado && (
+                    <button type="button" onClick={() => { setCancelando(r); setMotivo(''); setErrorCancelar('') }}
+                      className="text-xs text-red-500 hover:text-red-700 font-medium px-1">Cancelar</button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {cancelando && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6">
+            <p className="text-lg font-bold text-gray-800 mb-1">¿Cancelar recibo N° {folioRecibo(cancelando.id_recibo)}?</p>
+            <p className="text-sm text-gray-500 mb-4">{fmt(cancelando.importe)} de {cancelando.recibido_de}. El folio queda registrado como cancelado (no se borra).</p>
+            <input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Motivo (ej. importe equivocado)" className={INPUT} autoFocus />
+            {errorCancelar && <p className="text-red-600 text-sm mt-2">{errorCancelar}</p>}
+            <div className="flex gap-3 mt-5">
+              <button onClick={() => setCancelando(null)} className="flex-1 border border-gray-300 text-gray-700 py-2 rounded-xl font-medium text-sm hover:bg-gray-50">Volver</button>
+              <button onClick={confirmarCancelar} className="flex-1 bg-red-600 hover:bg-red-700 text-white py-2 rounded-xl font-semibold text-sm">Cancelar recibo</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

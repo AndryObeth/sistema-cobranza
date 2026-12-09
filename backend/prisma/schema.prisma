@@ -34,6 +34,7 @@ model Usuario {
   prestamos_como_empleado    PrestamoEmpleado[]           @relation("PrestamoEmpleadoUsuario")
   prestamos_registrados      PrestamoEmpleado[]           @relation("PrestamoEmpleadoRegistro")
   movimientos_prestamos_registrados MovimientoPrestamoEmpleado[] @relation("MovimientoPrestamoRegistro")
+  recibos_deposito_registrados       ReciboDeposito[] @relation("ReciboDepositoRegistro")
 
   // Relaciones
   ventas_como_vendedor       Venta[]              @relation("VendedorVenta")
@@ -900,4 +901,28 @@ enum ResultadoAuditoria {
   revisada        // vio la tarjeta
   sin_tarjeta     // el cliente no tiene/perdió la tarjeta (se captura lo que dice)
   no_localizado   // no se pudo hacer el arqueo
+}
+
+// ─────────────────────────────────────────
+// RECIBOS DE DEPÓSITO (Cortes → Depósitos)
+// ─────────────────────────────────────────
+// Sustituye el talonario físico "He recibido de… Importe… En concepto de…".
+// El folio es id_recibo (consecutivo desde 1). No se borran: se cancelan,
+// para que la numeración no tenga huecos sin explicación.
+model ReciboDeposito {
+  id_recibo          Int      @id @default(autoincrement())
+  recibido_de        String
+  importe            Decimal  @db.Decimal(10, 2)
+  concepto           String
+  fecha              DateTime @default(now())
+  cancelado          Boolean  @default(false)
+  motivo_cancelacion String?
+  fecha_cancelacion  DateTime?
+  fecha_creacion     DateTime @default(now())
+
+  id_usuario_registro Int
+  registrado_por      Usuario @relation("ReciboDepositoRegistro", fields: [id_usuario_registro], references: [id_usuario])
+
+  @@index([fecha])
+  @@map("recibos_deposito")
 }
