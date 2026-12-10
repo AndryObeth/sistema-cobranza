@@ -58,9 +58,12 @@ export default function TabDepositos() {
   }
 
   useEffect(() => {
-    // Los depósitos son de los cobradores: solo ellos aparecen para elegir
-    api.get('/usuarios', { params: { rol: 'cobrador' } })
-      .then(r => setCobradores(r.data.filter(u => u.activo).map(u => ({ nombre: u.nombre.trim(), rutas: u.rutas_asignadas || [] }))))
+    // Los depósitos son de cobranza: solo cobradores y supervisor aparecen para elegir
+    api.get('/usuarios')
+      .then(r => setCobradores(r.data
+        .filter(u => u.activo && ['cobrador', 'supervisor_cobranza'].includes(u.rol))
+        .sort((a, b) => (a.rol === b.rol ? 0 : a.rol === 'cobrador' ? -1 : 1) || a.nombre.localeCompare(b.nombre))
+        .map(u => ({ nombre: u.nombre.trim(), rutas: u.rutas_asignadas || [], supervisor: u.rol === 'supervisor_cobranza' }))))
       .catch(() => {})
   }, [])
 
@@ -79,7 +82,7 @@ export default function TabDepositos() {
 
   const guardar = async () => {
     const importe = parseFloat(form.importe)
-    if (!form.recibido_de.trim()) { setError('Elige el cobrador'); return }
+    if (!form.recibido_de.trim()) { setError('Elige quién entrega el dinero'); return }
     if (!form.ruta.trim()) { setError('Elige la ruta'); return }
     if (!importe || importe <= 0) { setError('El importe debe ser mayor a 0'); return }
     if (!form.concepto.trim()) { setError('Escribe el concepto'); return }
@@ -121,10 +124,10 @@ export default function TabDepositos() {
         <p className="text-xs text-gray-500 mb-4">El folio se asigna solo al guardar. Después puedes imprimirlo en hoja (original y copia) o en ticket.</p>
         <div className="grid sm:grid-cols-2 gap-3">
           <div className="sm:col-span-2">
-            <label className="block text-sm font-medium text-gray-700 mb-1">He recibido de (cobrador)</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1">He recibido de (cobrador o supervisor)</label>
             <select value={form.recibido_de} onChange={e => elegirCobrador(e.target.value)} className={`${INPUT} bg-white`}>
-              <option value="">— Elige el cobrador —</option>
-              {cobradores.map(c => <option key={c.nombre} value={c.nombre}>{c.nombre}{c.rutas.length ? ` · Ruta ${c.rutas.join(', ')}` : ''}</option>)}
+              <option value="">— Elige quién entrega —</option>
+              {cobradores.map(c => <option key={c.nombre} value={c.nombre}>{c.nombre}{c.supervisor ? ' · Supervisor' : ''}{c.rutas.length ? ` · Ruta ${c.rutas.join(', ')}` : ''}</option>)}
             </select>
           </div>
           <div className="sm:col-span-2">

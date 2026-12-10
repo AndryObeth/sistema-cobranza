@@ -196,7 +196,7 @@ Cobradores y jefe_camioneta reciben datos filtrados por `rutas_asignadas` (array
 - Funciona sin señal: lista cacheada (`api-auditorias`) y el registro entra a la cola offline (`PUT_ARQUEO`).
 
 ### Depósitos — recibos (`Cortes → 🏦 Depósitos`, modelo `ReciboDeposito`)
-- Reemplaza el talonario físico "He recibido de / Importe / Cantidad con letra / En concepto de". Enfocado en cobradores: "He recibido de" es una lista solo de cobradores activos; al elegirlo se pone su ruta (`ReciboDeposito.ruta`, migración `20261209190000_recibo_deposito_ruta`; si tiene varias se elige), y sale impresa. Solo administrador (`/api/depositos`: GET con `q`/`desde`/`hasta`, POST, `PUT /:id/cancelar` con motivo).
+- Reemplaza el talonario físico "He recibido de / Importe / Cantidad con letra / En concepto de". Enfocado en cobradores: "He recibido de" es una lista solo de cobradores y supervisores activos; al elegirlo se pone su ruta (`ReciboDeposito.ruta`, migración `20261209190000_recibo_deposito_ruta`; si tiene varias se elige), y sale impresa. Solo administrador (`/api/depositos`: GET con `q`/`desde`/`hasta`, POST, `PUT /:id/cancelar` con motivo).
 - Folio = `id_recibo` (consecutivo desde 0001). No se borran, se **cancelan** (quedan con sello CANCELADO) para que no haya huecos en la numeración.
 - Impresión (`utils/reciboDeposito.js`): hoja carta con **original y copia** (línea para recortar, firmas Entregó/Recibió), ticket 58mm y texto RawBT. Importe con letra con `utils/numeroALetras.js`. Datos fiscales/dirección de la empresa en `EMPRESA` del mismo archivo.
 - Migración `20261209180000_recibos_deposito`.
