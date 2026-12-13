@@ -154,10 +154,11 @@ export function buildTicketHtml(datos, recursos) {
   <div class="row"><span>Tipo:</span><span>${tipoStr}</span></div>
   <div class="row"><span>Método:</span><span${metodo_pago === 'deposito' ? ' class="bold"' : ''}>${metodo_pago === 'deposito' ? '💳 Depósito' : 'Efectivo'}</span></div>
   <div class="sep-das"></div>
+  ${saldo_nuevo == null ? `<div class="row"><span>Saldo:</span><span>se confirma al sincronizar</span></div>` : `
   <div class="row"><span>Saldo anterior:</span><span>${fmtMXN(saldo_anterior)}</span></div>
   <div class="row"><span>Saldo restante:</span><span class="bold">${fmtMXN(saldo_nuevo)}</span></div>
 
-  <div class="liquidar-box">Para liquidar hoy: <strong>${fmtMXN(saldo_nuevo)}</strong></div>
+  <div class="liquidar-box">Para liquidar hoy: <strong>${fmtMXN(saldo_nuevo)}</strong></div>`}
 
   <div class="sep-das"></div>
   <div class="row"><span>Cobrador:</span><span>${cobrador_nombre}</span></div>
@@ -211,10 +212,12 @@ export function formatearTextoTicket(datos) {
     row('Tipo:', tipoStr),
     row('Metodo:', datos.metodo_pago === 'deposito' ? 'DEPOSITO' : 'Efectivo'),
     das,
-    row('Saldo anterior:', fmt(datos.saldo_anterior)),
-    row('Saldo restante:', fmt(datos.saldo_nuevo)),
-    das,
-    center(`Para liquidar: ${fmt(datos.saldo_nuevo)}`),
+    ...(datos.saldo_nuevo == null ? [row('Saldo:', 'se confirma al sincronizar')] : [
+      row('Saldo anterior:', fmt(datos.saldo_anterior)),
+      row('Saldo restante:', fmt(datos.saldo_nuevo)),
+      das,
+      center(`Para liquidar: ${fmt(datos.saldo_nuevo)}`),
+    ]),
     das,
     row('Cobrador:', datos.cobrador_nombre || ''),
     sep,

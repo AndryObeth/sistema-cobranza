@@ -1305,12 +1305,13 @@ function AbonoSupervision({ a, saldo }) {
       encolarPago({ ...payload, _meta: { cliente_nombre: a.cliente?.nombre, folio_cuenta: a.cuenta?.folio_cuenta } })
       // Comprobante provisional con el saldo que ya se conoce (sistema, o el de
       // la tarjeta si el arqueo también quedó sin conexión).
+      // Sin saldo conocido ("No tiene tarjeta" sin señal) el comprobante sale sin saldo.
       setHecho({
         offline: true, monto: m,
-        pago: saldoNum != null ? {
+        pago: {
           id_pago: 'PENDIENTE', fecha_pago: new Date().toISOString(), monto_pago: m,
-          saldo_anterior: saldoNum, saldo_nuevo: Math.max(0, parseFloat((saldoNum - m).toFixed(2))),
-        } : null,
+          saldo_anterior: saldoNum, saldo_nuevo: saldoNum != null ? Math.max(0, parseFloat((saldoNum - m).toFixed(2))) : null,
+        },
       })
     }
     if (!navigator.onLine) { encolar(); setGuardando(false); return }
@@ -1527,6 +1528,32 @@ function ModalDetalle({ id, esAdmin, onClose, onResuelto, onRepaso }) {
           )}
         </div>
       )}
+
+      {(a.pagos || []).filter(p => p.id_auditoria === a.id_auditoria && p.tipo_pago !== 'ajuste_faltante').map(p => {
+        // Reimprimir el comprobante del abono cobrado en este arqueo (p. ej. si
+        // se registró sin señal y en ese momento no se conocía el saldo).
+        const datos = {
+          id_pago: p.id_pago, fecha_pago: p.fecha_pago, monto_pago: p.monto_pago,
+          saldo_anterior: p.saldo_anterior, saldo_nuevo: p.saldo_nuevo,
+          tipo_pago: 'abono', origen_pago: 'domicilio', metodo_pago: 'efectivo',
+          cliente_nombre: a.cliente?.nombre, numero_expediente: a.cliente?.numero_expediente,
+          numero_cuenta: a.cuenta?.numero_cuenta, folio_cuenta: a.cuenta?.folio_cuenta,
+          plan_actual: a.cuenta?.plan_actual || '', cobrador_nombre: p.cobrador?.nombre || '—', productos: [],
+        }
+        return (
+          <div key={p.id_pago} className="bg-green-50 border border-green-300 rounded-xl p-3 text-sm text-green-800 space-y-2">
+            <p>💵 Abono en supervisión de <strong>{fmt(p.monto_pago)}</strong> · {fmtFechaHora(p.created_at)} · saldo {fmt(p.saldo_anterior)} → <strong>{fmt(p.saldo_nuevo)}</strong></p>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => generarTicket(datos).catch(() => alert('El navegador bloqueó la ventana emergente. Habilítala para ver el comprobante.'))}
+                className="flex-1 bg-green-600 hover:bg-green-700 text-white py-1.5 rounded-lg text-xs font-medium">🖨️ Comprobante</button>
+              {'share' in navigator && (
+                <button type="button" onClick={() => compartirTicket(datos)}
+                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-1.5 rounded-lg text-xs font-medium">📲 Compartir / RawBT</button>
+              )}
+            </div>
+          </div>
+        )
+      })}
 
       {a.estado === 'no_realizada' && !a.supervision_cerrada && (
         <button onClick={() => onRepaso(a)}
