@@ -3,7 +3,7 @@ import Layout from '../../components/Layout.jsx'
 import api from '../../api.js'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { comprimirImagen } from '../../utils/imagen.js'
-import { encolarArqueo, encolarPago, encolarUbicacionNombrada } from '../../utils/offlineQueue.js'
+import { encolarArqueo, encolarPago, encolarUbicacionNombrada, getQueue } from '../../utils/offlineQueue.js'
 import { encodePlusCode } from '../../utils/plusCode.js'
 import { generarTicket, compartirTicket } from '../../utils/ticket.js'
 import { imprimirReporteFaltantes } from '../../utils/reporteFaltantes.js'
@@ -60,6 +60,23 @@ function coordsCliente(cl) {
   const lat = u?.latitud ?? cl?.latitud
   const lng = u?.longitud ?? cl?.longitud
   return lat != null && lng != null ? { lat, lng } : null
+}
+
+// Ubicaciones de domicilio capturadas sin señal que siguen en la cola: la lista
+// cacheada aún no las trae, así que se sobreponen para no pedirlas otra vez.
+function conUbicacionesPendientes(lista) {
+  const pend = {}
+  for (const op of getQueue()) {
+    if (op.tipo === 'UBICACION_NOMBRADA' && !op.sincronizado && !op.datos?.editando && op.datos?.payload?.latitud != null) {
+      const p = op.datos.payload
+      pend[op.datos.idCliente] = { latitud: p.latitud, longitud: p.longitud, plus_code: p.plus_code }
+    }
+  }
+  if (!Object.keys(pend).length) return lista
+  return lista.map(a => {
+    const u = pend[a.cliente?.id_cliente]
+    return u && !coordsCliente(a.cliente) ? { ...a, cliente: { ...a.cliente, ...u, ubicaciones: [u] } } : a
+  })
 }
 
 function enlaceMaps(cl) {
@@ -124,9 +141,9 @@ export default function Supervision() {
       api.get('/auditorias/revisiones', { timeout: 15000 }).then(r => r.data),
       api.get('/abonos-no-reportados', { timeout: 15000 }).then(r => r.data),
     ])
-    if (pv.status === 'fulfilled') setPorVisitar(pv.value)
-    if (an.status === 'fulfilled') setAnomalias(an.value)
-    if (hi.status === 'fulfilled') setHistorial(hi.value)
+    if (pv.status === 'fulfilled') setPorVisitar(conUbicacionesPendientes(pv.value))
+    if (an.status === 'fulfilled') setAnomalias(conUbicacionesPendientes(an.value))
+    if (hi.status === 'fulfilled') setHistorial(conUbicacionesPendientes(hi.value))
     if (co.status === 'fulfilled') setCobradores(co.value)
     if (rv.status === 'fulfilled') setRevisiones(rv.value)
     if (nr.status === 'fulfilled') setNoReportados(nr.value)
