@@ -265,6 +265,7 @@ export default function Supervision() {
                     <span className="text-green-700">✓ {r.cuadran} cuadran</span>
                     {r.anomalias > 0 && <span className="text-red-600 font-semibold">⚠ {r.anomalias} anomalías</span>}
                     {r.no_realizadas > 0 && <span className="text-amber-700">{r.no_realizadas} no localizadas</span>}
+                    {r.no_reportados > 0 && <span className="text-red-700 font-semibold">💸 {r.no_reportados} no reportados</span>}
                     {r.faltante_total > 0 && (
                       <span className="text-red-700 font-bold">
                         💰 Faltante: {fmt(r.faltante_total)}{r.faltante_confirmado > 0 && ` (confirmado ${fmt(r.faltante_confirmado)})`}
@@ -323,8 +324,17 @@ export default function Supervision() {
           onVer={id => { setFiltroCobrador(String(id)); setTab('historial') }} />
       ) : (() => {
         const lista = tab === 'por_visitar' ? (enRepaso ? repasoFiltrado : pvFiltrado) : tab === 'anomalias' ? anFiltrado : hiFiltrado
+        // En Anomalías el resumen también cuenta las ya confirmadas (al confirmar
+        // una anomalía sale de esta lista, pero su faltante sigue contando).
+        const listaResumen = tab === 'anomalias' ? [...anFiltrado, ...filtrar(historial).filter(a => a.estado === 'confirmada')] : lista
+        const resumen = tab !== 'por_visitar' && (
+          <ResumenFaltante lista={listaResumen} noReportados={filtrar(noReportados)} onError={mostrarAviso}
+            titulo={cobradores.find(c => String(c.id_usuario) === filtroCobrador)?.nombre || ''} />
+        )
         if (lista.length === 0) {
           return (
+            <>
+            {resumen}
             <div className="bg-white rounded-2xl shadow p-12 text-center text-gray-400">
               {tab === 'por_visitar' && enRepaso ? 'No hay cuentas no localizadas' + (busqueda.trim() ? ' con esa búsqueda' : '')
                 : tab === 'por_visitar'
@@ -334,6 +344,7 @@ export default function Supervision() {
                 : tab === 'anomalias' ? '🎉 No hay anomalías pendientes'
                 : 'Todavía no hay arqueos registrados'}
             </div>
+            </>
           )
         }
         return (
@@ -343,10 +354,7 @@ export default function Supervision() {
               🔁 Cuentas que quedaron como <strong>no localizadas</strong>. Si en el repaso encontraste al cliente, ábrela y captura la tarjeta; después puedes registrar su abono.
             </div>
           )}
-          {tab !== 'por_visitar' && (
-            <ResumenFaltante lista={lista} noReportados={filtrar(noReportados)} onError={mostrarAviso}
-              titulo={cobradores.find(c => String(c.id_usuario) === filtroCobrador)?.nombre || ''} />
-          )}
+          {resumen}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {lista.map(a => (
               <TarjetaAuditoria key={a.id_auditoria} a={a} esAdmin={esAdmin}

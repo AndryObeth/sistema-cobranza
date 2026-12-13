@@ -134,6 +134,12 @@ router.post('/', auth, async (req, res) => {
       monto_en_arqueo = Math.max(0, Math.min(monto, parseFloat(libre.toFixed(2))))
     }
 
+    // Supervisión de tarjetero activa de ese cobrador: el abono suma a su faltante
+    const loteActivo = await prisma.auditoriaCuenta.findFirst({
+      where: { id_cobrador, estado: 'por_visitar', id_lote: { not: null } },
+      orderBy: { fecha_asignacion: 'desc' }, select: { id_lote: true },
+    })
+
     const resultado = await prisma.$transaction(async tx => {
       const c = await tx.cuenta.findUnique({ where: { id_cuenta } })
       const saldo_anterior = parseFloat(c.saldo_actual)
@@ -166,7 +172,7 @@ router.post('/', auth, async (req, res) => {
         data: {
           id_cuenta, id_cliente: c.id_cliente, id_cobrador, id_registro: req.usuario.id,
           id_pago: pago.id_pago, id_auditoria: monto_en_arqueo > 0 ? arqueo.id_auditoria : null,
-          fecha_abono: fechaAbono, monto, monto_en_arqueo,
+          fecha_abono: fechaAbono, monto, monto_en_arqueo, id_lote: loteActivo?.id_lote || null,
           comentario: comentario?.trim() || null,
         },
         select: { id_abono_nr: true },

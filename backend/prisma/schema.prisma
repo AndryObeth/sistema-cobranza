@@ -953,6 +953,7 @@ model AbonoNoReportado {
   id_registro      Int      // supervisor/admin que lo capturó
   id_pago          Int      @unique
   id_auditoria     Int?     // arqueo de la misma cuenta que ya lo contaba
+  id_lote          String?  // supervisión de tarjetero activa del cobrador al registrarlo (suma a su faltante)
   fecha_abono      DateTime // fecha anotada en la tarjeta
   monto            Decimal  @db.Decimal(10, 2)
   monto_en_arqueo  Decimal  @default(0) @db.Decimal(10, 2)
@@ -974,6 +975,7 @@ model AbonoNoReportado {
 
   @@index([id_cobrador])
   @@index([id_cuenta])
+  @@index([id_lote])
   @@map("abonos_no_reportados")
 }
 

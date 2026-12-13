@@ -242,7 +242,7 @@ router.get('/revisiones', auth, async (req, res) => {
     })
     const lotes = abiertos.map(l => l.id_lote)
     if (lotes.length === 0) return res.json([])
-    const [grupos, cabeceras, faltantes] = await Promise.all([
+    const [grupos, cabeceras, faltantes, faltantesNR] = await Promise.all([
       prisma.auditoriaCuenta.groupBy({ by: ['id_lote', 'estado'], where: { id_lote: { in: lotes } }, _count: { _all: true } }),
       prisma.auditoriaCuenta.findMany({
         where: { id_lote: { in: lotes } },
@@ -251,6 +251,8 @@ router.get('/revisiones', auth, async (req, res) => {
         select: { id_lote: true, fecha_asignacion: true, cobrador: { select: { id_usuario: true, nombre: true } }, supervisor: { select: { nombre: true } } },
       }),
       prisma.auditoriaCuenta.groupBy({ by: ['id_lote', 'estado'], where: { id_lote: { in: lotes }, ...WHERE_FALTANTE }, _sum: { diferencia: true } }),
+      // Abonos no reportados registrados durante la supervisión
+      prisma.abonoNoReportado.groupBy({ by: ['id_lote', 'estado'], where: { id_lote: { in: lotes }, estado: { not: 'aclarado' } }, _sum: { monto: true, monto_en_arqueo: true }, _count: { _all: true } }),
     ])
     res.json(cabeceras.map(h => {
       const n = e => grupos.find(g => g.id_lote === h.id_lote && g.estado === e)?._count._all || 0
@@ -261,7 +263,8 @@ router.get('/revisiones', auth, async (req, res) => {
         cuadran: n('sin_anomalia') + n('aclarada'),
         anomalias: n('anomalia') + n('confirmada'),
         no_realizadas: n('no_realizada'),
-        ...sumasFaltante(faltantes, g => g.id_lote === h.id_lote),
+        no_reportados: faltantesNR.filter(g => g.id_lote === h.id_lote).reduce((s, g) => s + g._count._all, 0),
+        ...sumasFaltante(faltantes, g => g.id_lote === h.id_lote, faltantesNR.filter(g => g.id_lote === h.id_lote)),
       }
     }))
   } catch (error) {
