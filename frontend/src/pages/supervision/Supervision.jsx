@@ -38,6 +38,9 @@ const sinAcentos = t => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '
 
 // Orden del tarjetero: día de cobranza, luego colonia y nombre — así el
 // supervisor lo recorre día por día igual que el cobrador.
+// Número de cuenta de menor a mayor: '3-B' antes que '12-A', '12-A' antes que '12-B'
+const ordenCuenta = (x, y) => (x.cuenta?.numero_cuenta || '').localeCompare(y.cuenta?.numero_cuenta || '', 'es', { numeric: true, sensitivity: 'base' })
+
 const ordenTarjetero = (x, y) => {
   const dx = DIAS.indexOf(x.cliente?.dia_cobranza), dy = DIAS.indexOf(y.cliente?.dia_cobranza)
   return ((dx < 0 ? 99 : dx) - (dy < 0 ? 99 : dy))
@@ -97,6 +100,7 @@ export default function Supervision() {
   const [filtroDia, setFiltroDia] = useState(diaHoy())
   const [busqueda, setBusqueda] = useState('')
   const [filtroCobrador, setFiltroCobrador] = useState('')
+  const [ordenLista, setOrdenLista] = useState('reciente') // reciente | cuenta (Anomalías / Historial)
   const [cargando, setCargando] = useState(true)
   const [aviso, setAviso] = useState('')
 
@@ -167,8 +171,9 @@ export default function Supervision() {
       cargar(true); notificarCambio()
     } catch (err) { mostrarAviso(err.response?.data?.error || 'No se pudo cerrar (revisa tu conexión)') }
   }
-  const anFiltrado = filtrar(anomalias)
-  const hiFiltrado = filtrar(historial)
+  const ordenar = lista => ordenLista === 'cuenta' ? [...lista].sort(ordenCuenta) : lista
+  const anFiltrado = ordenar(filtrar(anomalias))
+  const hiFiltrado = ordenar(filtrar(historial))
 
   const TabBtn = ({ id, children, color = 'bg-indigo-600' }) => (
     <button onClick={() => setTab(id)}
@@ -197,6 +202,13 @@ export default function Supervision() {
               className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white ml-auto focus:outline-none focus:ring-2 focus:ring-indigo-500">
               <option value="">Todos los cobradores</option>
               {cobradores.map(c => <option key={c.id_usuario} value={c.id_usuario}>{c.nombre}</option>)}
+            </select>
+          )}
+          {(tab === 'anomalias' || tab === 'historial') && (
+            <select value={ordenLista} onChange={e => setOrdenLista(e.target.value)}
+              className={`border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 ${cobradores.length > 0 ? '' : 'ml-auto'}`}>
+              <option value="reciente">Ordenar: más reciente</option>
+              <option value="cuenta">Ordenar: número de cuenta</option>
             </select>
           )}
         </div>

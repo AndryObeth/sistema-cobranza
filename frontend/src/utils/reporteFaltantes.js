@@ -35,7 +35,7 @@ export async function imprimirReporteFaltantes(lista, { titulo = '' } = {}) {
     const k = a.cobrador?.nombre || '—'
     ;(grupos[k] ??= []).push(a)
   })
-  const ordenCuenta = (x, y) => (x.cuenta?.numero_cuenta || '').localeCompare(y.cuenta?.numero_cuenta || '', 'es', { numeric: true })
+  const ordenCuenta = (x, y) => (x.cuenta?.numero_cuenta || '').localeCompare(y.cuenta?.numero_cuenta || '', 'es', { numeric: true, sensitivity: 'base' })
   const suma = (arr, est) => arr.filter(a => !est || a.estado === est).reduce((t, a) => t + parseFloat(a.diferencia), 0)
 
   const total = suma(conMonto), confirmado = suma(conMonto, 'confirmada')
