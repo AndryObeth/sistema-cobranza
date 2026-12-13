@@ -167,16 +167,22 @@ router.post('/', auth, async (req, res) => {
           id_cuenta, id_cliente: c.id_cliente, id_cobrador, id_registro: req.usuario.id,
           id_pago: pago.id_pago, id_auditoria: monto_en_arqueo > 0 ? arqueo.id_auditoria : null,
           fecha_abono: fechaAbono, monto, monto_en_arqueo,
-          comentario: comentario?.trim() || null, foto: foto || null,
+          comentario: comentario?.trim() || null,
         },
-        include: INCLUDE,
+        select: { id_abono_nr: true },
       })
-    })
+      // Margen amplio: la BD está lejos del servidor y el límite por defecto
+      // de Prisma (5 s) cancelaba la transacción.
+    }, { maxWait: 15000, timeout: 30000 })
+
+    // La foto (pesada) se guarda fuera de la transacción
+    if (foto) await prisma.abonoNoReportado.update({ where: { id_abono_nr: resultado.id_abono_nr }, data: { foto } })
+    const completo = await prisma.abonoNoReportado.findUnique({ where: { id_abono_nr: resultado.id_abono_nr }, include: INCLUDE })
     res.status(201).json({
       mensaje: monto_en_arqueo > 0
         ? `Registrado. ${fmt(monto_en_arqueo)} ya estaban contados en el arqueo de esta cuenta y no se suman dos veces.`
         : 'Abono no reportado registrado',
-      abono: conFlag(resultado),
+      abono: conFlag(completo),
     })
   } catch (error) {
     if (error.status) return res.status(error.status).json({ error: error.message })

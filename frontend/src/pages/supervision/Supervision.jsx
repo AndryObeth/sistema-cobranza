@@ -533,7 +533,8 @@ function ModalNoReportado({ cobradores, onClose, onListo }) {
       }, { timeout: 30000 })
       onListo(r.data.mensaje)
     } catch (err) {
-      setError(err.response?.data?.error || 'No se pudo guardar (revisa tu conexión e intenta de nuevo)')
+      const d = err.response?.data
+      setError(d?.error ? `${d.error}${d.detalle ? ` (${d.detalle.slice(0, 200)})` : ''}` : 'No se pudo guardar (revisa tu conexión e intenta de nuevo)')
       setGuardando(false)
     }
   }
