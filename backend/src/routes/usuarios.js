@@ -38,6 +38,9 @@ const RELACIONES = {
   prestamos_como_empleado: 'préstamos a su nombre', prestamos_registrados: 'préstamos registrados',
   movimientos_prestamos_registrados: 'movimientos de préstamos',
   recibos_deposito_registrados: 'recibos de depósito',
+  abonos_nr_como_cobrador: 'abonos no reportados',
+  abonos_nr_registrados: 'abonos no reportados registrados',
+  abonos_nr_resueltos: 'abonos no reportados resueltos',
 }
 
 // GET /api/usuarios — listar todos (activos e inactivos); ?rol=vendedor para filtrar

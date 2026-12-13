@@ -20,7 +20,7 @@ function motivoSinMonto(a) {
   return m.join(' · ') || 'Anomalía'
 }
 
-export async function imprimirReporteFaltantes(lista, { titulo = '' } = {}) {
+export async function imprimirReporteFaltantes(lista, { titulo = '', noReportados = [] } = {}) {
   // Abrir en el mismo clic (si no, el navegador bloquea el popup)
   const ventana = window.open('', '_blank', 'width=1000,height=900')
   if (!ventana) throw new Error('Popup bloqueado')
@@ -38,7 +38,11 @@ export async function imprimirReporteFaltantes(lista, { titulo = '' } = {}) {
   const ordenCuenta = (x, y) => (x.cuenta?.numero_cuenta || '').localeCompare(y.cuenta?.numero_cuenta || '', 'es', { numeric: true, sensitivity: 'base' })
   const suma = (arr, est) => arr.filter(a => !est || a.estado === est).reduce((t, a) => t + parseFloat(a.diferencia), 0)
 
-  const total = suma(conMonto), confirmado = suma(conMonto, 'confirmada')
+  // Abonos no reportados (sin los aclarados): suma lo que el arqueo no contaba ya
+  const nr = noReportados.filter(r => r.estado !== 'aclarado').map(r => ({ ...r, extra: parseFloat(r.monto) - parseFloat(r.monto_en_arqueo || 0) }))
+  const sumaNR = (arr, est) => arr.filter(r => !est || r.estado === est).reduce((t, r) => t + r.extra, 0)
+  const totalArqueo = suma(conMonto), totalNR = sumaNR(nr)
+  const total = totalArqueo + totalNR, confirmado = suma(conMonto, 'confirmada') + sumaNR(nr, 'confirmado')
 
   const filas = arr => arr.sort(ordenCuenta).map(a => `
     <tr>
@@ -78,6 +82,28 @@ export async function imprimirReporteFaltantes(lista, { titulo = '' } = {}) {
         </tr>`).join('')}</tbody>
     </table>` : ''
 
+  const gruposNR = {}
+  nr.forEach(r => { (gruposNR[r.cobrador?.nombre || '—'] ??= []).push(r) })
+  const tablaNR = nr.length ? `
+    <h3>💸 Abonos no reportados <span>${nr.length} abono(s) · Por aclarar ${fmt(sumaNR(nr, 'por_aclarar'))} · Confirmado ${fmt(sumaNR(nr, 'confirmado'))} · <b>Total ${fmt(totalNR)}</b></span></h3>
+    ${Object.entries(gruposNR).sort((x, y) => sumaNR(y[1]) - sumaNR(x[1])).map(([nombre, arr]) => `
+    <h4>${esc(nombre)} <span>${arr.length} abono(s) · <b>${fmt(sumaNR(arr))}</b></span></h4>
+    <table>
+      <thead><tr><th>Cuenta</th><th>Cliente</th><th>Fecha anotada</th><th>Monto</th><th>Ya en arqueo</th><th>Faltante</th><th>Estado</th><th>Registró</th><th>Comentario</th></tr></thead>
+      <tbody>${arr.sort(ordenCuenta).map(r => `
+        <tr>
+          <td class="nw">${esc(r.cuenta?.numero_cuenta || r.cuenta?.folio_cuenta)}</td>
+          <td>${esc(r.cliente?.nombre)}<div class="sub">${esc([r.cliente?.colonia, r.cliente?.municipio].filter(Boolean).join(', '))}</div></td>
+          <td class="nw">${fmtFecha(r.fecha_abono)}</td>
+          <td class="num">${fmt(r.monto)}</td>
+          <td class="num">${parseFloat(r.monto_en_arqueo) > 0 ? fmt(r.monto_en_arqueo) : '—'}</td>
+          <td class="num b">${fmt(r.extra)}</td>
+          <td class="nw"><span class="est ${r.estado === 'confirmado' ? 'confirmada' : 'anomalia'}">${r.estado === 'confirmado' ? 'Confirmado' : 'Por aclarar'}</span></td>
+          <td>${esc(r.registro?.nombre || '')}</td>
+          <td class="com">${esc(r.comentario || '')}${r.nota_resolucion ? `<div class="sub">Admin: ${esc(r.nota_resolucion)}</div>` : ''}</td>
+        </tr>`).join('')}</tbody>
+    </table>`).join('')}` : ''
+
   const generado = new Date().toLocaleString('es-MX', { timeZone: 'America/Mexico_City', dateStyle: 'long', timeStyle: 'short' })
 
   ventana.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8">
@@ -96,6 +122,8 @@ export async function imprimirReporteFaltantes(lista, { titulo = '' } = {}) {
   .tot .rojo b { color: #b91c1c; }
   .nota { font-size: 10px; color: #666; margin-bottom: 3mm; }
   h3 { font-size: 13px; margin: 5mm 0 1.5mm; }
+  h4 { font-size: 12px; margin: 3mm 0 1mm; }
+  h4 span { font-weight: normal; font-size: 11px; color: #444; margin-left: 2mm; }
   h3 span { font-weight: normal; font-size: 11px; color: #444; margin-left: 2mm; }
   table { width: 100%; border-collapse: collapse; page-break-inside: auto; }
   tr { page-break-inside: avoid; }
@@ -124,10 +152,13 @@ export async function imprimirReporteFaltantes(lista, { titulo = '' } = {}) {
     <div class="rojo">Faltante total<b>${fmt(total)}</b></div>
     <div>Por aclarar<b>${fmt(total - confirmado)}</b></div>
     <div>Confirmado<b>${fmt(confirmado)}</b></div>
-    <div>Cuentas con faltante<b>${conMonto.length}</b></div>
+    <div>En arqueos<b>${fmt(totalArqueo)}</b></div>
+    <div>Abonos no reportados<b>${fmt(totalNR)}</b></div>
+    <div>Registros<b>${conMonto.length + nr.length}</b></div>
   </div>
-  <div class="nota">"Por aclarar" = anomalía detectada en el arqueo que el administrador todavía no aclara ni confirma. Faltante = saldo del sistema − saldo de la tarjeta.</div>
-  ${bloques || '<p>No hay faltantes con monto.</p>'}
+  <div class="nota">"Por aclarar" = anomalía detectada en el arqueo que el administrador todavía no aclara ni confirma. Faltante de arqueo = saldo del sistema − saldo de la tarjeta. Abono no reportado = abono anotado en la tarjeta que el cobrador no registró ni entregó (si un arqueo de la misma cuenta ya lo contaba, no se suma dos veces).</div>
+  ${bloques || (nr.length ? '' : '<p>No hay faltantes con monto.</p>')}
+  ${tablaNR}
   ${tablaSinMonto}
   <button class="btn" onclick="window.print()">Imprimir / Guardar PDF</button>
   <script>window.onload = function () { setTimeout(function () { window.print() }, 300) }</script>

@@ -28,11 +28,15 @@ const TOLERANCIA = 1            // diferencia en pesos que se considera "cuadra"
 // dinero faltante, así que no suma. "Pendiente" = anomalía sin resolver;
 // "confirmado" = el admin confirmó el faltante. Las aclaradas no cuentan.
 const WHERE_FALTANTE = { diferencia: { gt: 0 }, estado: { in: ['anomalia', 'confirmada'] } }
-function sumasFaltante(grupos, filtro = () => true) {
+// Abonos no reportados (ver routes/abonosNoReportados.js) también suman:
+// monto − monto_en_arqueo (lo que el arqueo ya contaba no se repite).
+function sumasFaltante(grupos, filtro = () => true, gruposNR = []) {
   const suma = e => grupos.filter(g => g.estado === e && filtro(g)).reduce((t, g) => t + parseFloat(g._sum.diferencia || 0), 0)
-  const pendiente = parseFloat(suma('anomalia').toFixed(2))
-  const confirmado = parseFloat(suma('confirmada').toFixed(2))
-  return { faltante_pendiente: pendiente, faltante_confirmado: confirmado, faltante_total: parseFloat((pendiente + confirmado).toFixed(2)) }
+  const sumaNR = e => gruposNR.filter(g => g.estado === e).reduce((t, g) => t + parseFloat(g._sum.monto || 0) - parseFloat(g._sum.monto_en_arqueo || 0), 0)
+  const pendiente = parseFloat((suma('anomalia') + sumaNR('por_aclarar')).toFixed(2))
+  const confirmado = parseFloat((suma('confirmada') + sumaNR('confirmado')).toFixed(2))
+  const no_reportado = parseFloat((sumaNR('por_aclarar') + sumaNR('confirmado')).toFixed(2))
+  return { faltante_pendiente: pendiente, faltante_confirmado: confirmado, faltante_total: parseFloat((pendiente + confirmado).toFixed(2)), faltante_no_reportado: no_reportado }
 }
 
 // Fecha YYYY-MM-DD en horario de México (mismo criterio que el resto del sistema).
@@ -104,7 +108,7 @@ router.get('/cobradores', auth, async (req, res) => {
     })
     const desde90 = new Date(Date.now() - 90 * 86400000)
     const resultado = await Promise.all(cobradores.map(async c => {
-      const [cuentas, grupos, ultima, faltantes] = await Promise.all([
+      const [cuentas, grupos, ultima, faltantes, faltantesNR] = await Promise.all([
         prisma.cuenta.count({ where: whereCartera(c) }),
         prisma.auditoriaCuenta.groupBy({
           by: ['estado'],
@@ -117,6 +121,7 @@ router.get('/cobradores', auth, async (req, res) => {
         }),
         // Faltante histórico del cobrador (sin límite de fechas)
         prisma.auditoriaCuenta.groupBy({ by: ['estado'], where: { id_cobrador: c.id_usuario, ...WHERE_FALTANTE }, _sum: { diferencia: true } }),
+        prisma.abonoNoReportado.groupBy({ by: ['estado'], where: { id_cobrador: c.id_usuario, estado: { not: 'aclarado' } }, _sum: { monto: true, monto_en_arqueo: true } }),
       ])
       const n = e => grupos.find(g => g.estado === e)?._count._all || 0
       return {
@@ -128,7 +133,7 @@ router.get('/cobradores', auth, async (req, res) => {
         anomalias_pendientes: n('anomalia'),
         confirmadas_90d: n('confirmada'),
         ultima_auditoria: ultima?.fecha_auditoria || null,
-        ...sumasFaltante(faltantes),
+        ...sumasFaltante(faltantes, undefined, faltantesNR),
       }
     }))
     res.json(resultado)
@@ -423,13 +428,17 @@ router.put('/:id/registrar', auth, async (req, res) => {
     const {
       resultado, saldo_tarjeta, fecha_ultimo_abono_tarjeta, monto_ultimo_abono_tarjeta,
       cliente_reporta_inconsistencia, comentario, foto_tarjeta, latitud, longitud,
-      fecha_auditoria, idempotency_key,
+      fecha_auditoria, idempotency_key, repaso,
     } = req.body
 
     const a = await prisma.auditoriaCuenta.findUnique({ where: { id_auditoria } })
     if (!a) return res.status(404).json({ error: 'Auditoría no encontrada' })
     if (!esAdmin(req.usuario.rol) && a.id_supervisor !== req.usuario.id) return res.status(403).json({ error: 'Este arqueo lo tiene asignado otro usuario' })
-    if (a.estado !== 'por_visitar') {
+    // Repaso: una cuenta que quedó 'no localizada' se puede volver a capturar
+    // (el supervisor regresó y sí encontró al cliente). La primera visita
+    // queda anotada en el comentario.
+    const esRepaso = repaso === true && a.estado === 'no_realizada'
+    if (a.estado !== 'por_visitar' && !(esRepaso && a.idempotency_key !== idempotency_key)) {
       if (idempotency_key && a.idempotency_key === idempotency_key) {
         return res.json({ mensaje: 'Este arqueo ya se había registrado', auditoria: { ...a, foto_tarjeta: undefined } })
       }
@@ -442,11 +451,16 @@ router.put('/:id/registrar', auth, async (req, res) => {
     const ahora = new Date()
     let t = fecha_auditoria ? new Date(fecha_auditoria) : ahora
     if (isNaN(t) || t > new Date(ahora.getTime() + 5 * 60000) || t < a.fecha_asignacion) t = ahora
+    if (esRepaso && a.fecha_auditoria && t < a.fecha_auditoria) t = ahora
+
+    const fmtF = f => new Date(f).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', dateStyle: 'short', timeStyle: 'short' })
+    const notaPrevia = esRepaso ? `1ª visita ${a.fecha_auditoria ? fmtF(a.fecha_auditoria) : ''}: no localizado${a.comentario ? ' — ' + a.comentario : ''}` : null
+    const comentarioFinal = [comentario?.trim(), notaPrevia].filter(Boolean).join(' | ') || null
 
     const comunes = {
       fecha_auditoria: t,
       resultado,
-      comentario: comentario?.trim() || null,
+      comentario: comentarioFinal,
       latitud:  typeof latitud === 'number' ? latitud : null,
       longitud: typeof longitud === 'number' ? longitud : null,
       foto_tarjeta: typeof foto_tarjeta === 'string' && foto_tarjeta.startsWith('data:image/') ? foto_tarjeta : null,

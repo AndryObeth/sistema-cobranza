@@ -97,6 +97,9 @@ export default function Supervision() {
   const [historial, setHistorial] = useState([])
   const [cobradores, setCobradores] = useState([])
   const [revisiones, setRevisiones] = useState([])
+  const [noReportados, setNoReportados] = useState([])
+  const [modalNR, setModalNR] = useState(false)
+  const [detalleNR, setDetalleNR] = useState(null)
   const [filtroDia, setFiltroDia] = useState(diaHoy())
   const [busqueda, setBusqueda] = useState('')
   const [filtroCobrador, setFiltroCobrador] = useState('')
@@ -114,16 +117,18 @@ export default function Supervision() {
   const cargar = useCallback(async (silencioso) => {
     if (!silencioso) setCargando(true)
     const pedir = (vista) => api.get('/auditorias', { params: { vista }, timeout: 15000 }).then(r => r.data)
-    const [pv, an, hi, co, rv] = await Promise.allSettled([
+    const [pv, an, hi, co, rv, nr] = await Promise.allSettled([
       pedir('por_visitar'), pedir('anomalias'), pedir('historial'),
       api.get('/auditorias/cobradores', { timeout: 15000 }).then(r => r.data),
       api.get('/auditorias/revisiones', { timeout: 15000 }).then(r => r.data),
+      api.get('/abonos-no-reportados', { timeout: 15000 }).then(r => r.data),
     ])
     if (pv.status === 'fulfilled') setPorVisitar(pv.value)
     if (an.status === 'fulfilled') setAnomalias(an.value)
     if (hi.status === 'fulfilled') setHistorial(hi.value)
     if (co.status === 'fulfilled') setCobradores(co.value)
     if (rv.status === 'fulfilled') setRevisiones(rv.value)
+    if (nr.status === 'fulfilled') setNoReportados(nr.value)
     if (!silencioso) setCargando(false)
   }, [])
 
@@ -138,6 +143,7 @@ export default function Supervision() {
 
   const alRegistrar = (id_auditoria, offline) => {
     setPorVisitar(prev => prev.filter(a => a.id_auditoria !== id_auditoria))
+    setHistorial(prev => prev.filter(a => !(a.id_auditoria === id_auditoria && a.estado === 'no_realizada')))
     if (offline) mostrarAviso('📴 Arqueo guardado sin conexión — se enviará solo cuando haya señal')
     else cargar(true)
     notificarCambio()
@@ -157,6 +163,10 @@ export default function Supervision() {
     if (esNumCuenta) return num === q || num.startsWith(q + '-') || sinAcentos(a.cliente?.numero_expediente) === q
     return sinAcentos(`${a.cliente?.nombre} ${a.cliente?.colonia}`).includes(q)
   }
+  // Repaso: las que quedaron 'no localizadas' se pueden volver a capturar
+  const noLocalizadas = filtrar(historial).filter(a => a.estado === 'no_realizada')
+  const enRepaso = filtroDia === 'repaso'
+  const repasoFiltrado = noLocalizadas.filter(a => !q || coincide(a)).sort(ordenTarjetero)
   const pvFiltrado = pvCobrador
     .filter(a => q ? coincide(a) : (!filtroDia || (a.cliente?.dia_cobranza || 'sin_dia') === filtroDia))
     .sort((x, y) => q
@@ -174,6 +184,8 @@ export default function Supervision() {
   const ordenar = lista => ordenLista === 'cuenta' ? [...lista].sort(ordenCuenta) : lista
   const anFiltrado = ordenar(filtrar(anomalias))
   const hiFiltrado = ordenar(filtrar(historial))
+  const nrFiltrado = ordenLista === 'cuenta' ? [...filtrar(noReportados)].sort(ordenCuenta) : filtrar(noReportados)
+  const nrPendientes = filtrar(noReportados).filter(r => r.estado === 'por_aclarar').length
 
   const TabBtn = ({ id, children, color = 'bg-indigo-600' }) => (
     <button onClick={() => setTab(id)}
@@ -195,6 +207,7 @@ export default function Supervision() {
         <div className="flex items-center gap-2 flex-wrap mt-3">
           <TabBtn id="por_visitar">🕵️ Por visitar{pvCobrador.length > 0 && ` (${pvCobrador.length})`}</TabBtn>
           <TabBtn id="anomalias" color="bg-red-600">⚠️ Anomalías{anFiltrado.length > 0 && ` (${anFiltrado.length})`}</TabBtn>
+          <TabBtn id="no_reportados" color="bg-red-700">💸 No reportados{nrPendientes > 0 && ` (${nrPendientes})`}</TabBtn>
           <TabBtn id="historial">📋 Historial</TabBtn>
           <TabBtn id="cobradores">👥 Cobradores</TabBtn>
           {cobradores.length > 0 && tab !== 'cobradores' && (
@@ -204,7 +217,7 @@ export default function Supervision() {
               {cobradores.map(c => <option key={c.id_usuario} value={c.id_usuario}>{c.nombre}</option>)}
             </select>
           )}
-          {(tab === 'anomalias' || tab === 'historial') && (
+          {(tab === 'anomalias' || tab === 'historial' || tab === 'no_reportados') && (
             <select value={ordenLista} onChange={e => setOrdenLista(e.target.value)}
               className={`border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 ${cobradores.length > 0 ? '' : 'ml-auto'}`}>
               <option value="reciente">Ordenar: más reciente</option>
@@ -221,6 +234,15 @@ export default function Supervision() {
             <button onClick={() => setModalBuscar(true)}
               className="px-4 py-2 rounded-lg text-sm font-medium bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100">
               🔎 Auditar cuenta específica
+            </button>
+          </div>
+        )}
+        {tab === 'no_reportados' && (
+          <div className="mt-3 space-y-2">
+            <p className="text-sm text-gray-500">Abonos que el cliente sí pagó (anotados en la tarjeta) pero que el cobrador no registró ni entregó. Al registrarlo se le baja el saldo al cliente y suma al faltante del cobrador.</p>
+            <button onClick={() => setModalNR(true)}
+              className="px-4 py-2 rounded-lg text-sm font-medium bg-red-50 text-red-700 border border-red-200 hover:bg-red-100">
+              ➕ Registrar abono no reportado
             </button>
           </div>
         )}
@@ -258,11 +280,11 @@ export default function Supervision() {
             })}
           </div>
         )}
-        {tab === 'por_visitar' && pvCobrador.length > 0 && (
+        {tab === 'por_visitar' && (pvCobrador.length > 0 || noLocalizadas.length > 0) && (
           <div className="mt-3 space-y-2">
             <input value={busqueda} onChange={e => setBusqueda(e.target.value)} placeholder="🔍 Buscar por nombre, cuenta o colonia (en todos los días)"
               className="w-full sm:w-96 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-            {!busqueda.trim() && (
+            {(!busqueda.trim() || enRepaso) && (
               <div className="flex gap-1.5 flex-wrap">
                 {[...DIAS, 'sin_dia', ''].filter(d => d === '' || conteoDia[d]).map(d => (
                   <button key={d || 'todos'} onClick={() => setFiltroDia(d)}
@@ -270,6 +292,12 @@ export default function Supervision() {
                     {d === '' ? `Todos (${pvCobrador.length})` : `${LABEL_DIA[d]}${d === diaHoy() ? ' (hoy)' : ''} · ${conteoDia[d]}`}
                   </button>
                 ))}
+                {noLocalizadas.length > 0 && (
+                  <button onClick={() => setFiltroDia(enRepaso ? diaHoy() : 'repaso')}
+                    className={`px-3 py-1.5 rounded-full text-xs font-medium transition ${enRepaso ? 'bg-amber-600 text-white' : 'bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100'}`}>
+                    🔁 Repaso no localizadas · {noLocalizadas.length}
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -278,15 +306,28 @@ export default function Supervision() {
 
       {cargando ? (
         <div className="bg-white rounded-2xl shadow p-12 text-center text-gray-500">Cargando...</div>
+      ) : tab === 'no_reportados' ? (
+        <>
+          <ResumenFaltante lista={[]} noReportados={nrFiltrado} onError={mostrarAviso}
+            titulo={cobradores.find(c => String(c.id_usuario) === filtroCobrador)?.nombre || ''} />
+          {nrFiltrado.length === 0 ? (
+            <div className="bg-white rounded-2xl shadow p-12 text-center text-gray-400">No hay abonos no reportados registrados</div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {nrFiltrado.map(r => <TarjetaNoReportado key={r.id_abono_nr} r={r} esAdmin={esAdmin} onClick={() => setDetalleNR(r)} />)}
+            </div>
+          )}
+        </>
       ) : tab === 'cobradores' ? (
         <ListaCobradores cobradores={cobradores} onTarjetero={id => setModalTarjetero({ id_cobrador: String(id) })}
           onVer={id => { setFiltroCobrador(String(id)); setTab('historial') }} />
       ) : (() => {
-        const lista = tab === 'por_visitar' ? pvFiltrado : tab === 'anomalias' ? anFiltrado : hiFiltrado
+        const lista = tab === 'por_visitar' ? (enRepaso ? repasoFiltrado : pvFiltrado) : tab === 'anomalias' ? anFiltrado : hiFiltrado
         if (lista.length === 0) {
           return (
             <div className="bg-white rounded-2xl shadow p-12 text-center text-gray-400">
-              {tab === 'por_visitar'
+              {tab === 'por_visitar' && enRepaso ? 'No hay cuentas no localizadas' + (busqueda.trim() ? ' con esa búsqueda' : '')
+                : tab === 'por_visitar'
                 ? (pvCobrador.length > 0
                     ? (busqueda.trim() ? 'Sin coincidencias' : `No hay cuentas pendientes para ${LABEL_DIA[filtroDia] || 'este filtro'}`)
                     : 'No hay supervisiones en curso — elige un cobrador para revisar su tarjetero')
@@ -297,14 +338,19 @@ export default function Supervision() {
         }
         return (
           <>
+          {enRepaso && tab === 'por_visitar' && (
+            <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-2.5 text-sm text-amber-800 mb-3">
+              🔁 Cuentas que quedaron como <strong>no localizadas</strong>. Si en el repaso encontraste al cliente, ábrela y captura la tarjeta; después puedes registrar su abono.
+            </div>
+          )}
           {tab !== 'por_visitar' && (
-            <ResumenFaltante lista={lista} onError={mostrarAviso}
+            <ResumenFaltante lista={lista} noReportados={filtrar(noReportados)} onError={mostrarAviso}
               titulo={cobradores.find(c => String(c.id_usuario) === filtroCobrador)?.nombre || ''} />
           )}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {lista.map(a => (
               <TarjetaAuditoria key={a.id_auditoria} a={a} esAdmin={esAdmin}
-                onClick={() => tab === 'por_visitar' ? setArqueoAbierto(a) : setDetalleAbierto(a.id_auditoria)} />
+                onClick={() => tab === 'por_visitar' ? setArqueoAbierto(enRepaso ? { ...a, _repaso: true } : a) : setDetalleAbierto(a.id_auditoria)} />
             ))}
           </div>
           </>
@@ -318,11 +364,20 @@ export default function Supervision() {
       )}
       {detalleAbierto && (
         <ModalDetalle id={detalleAbierto} esAdmin={esAdmin} onClose={() => setDetalleAbierto(null)}
+          onRepaso={a => { setDetalleAbierto(null); setArqueoAbierto({ ...a, _repaso: true }) }}
           onResuelto={() => { setDetalleAbierto(null); cargar(true); notificarCambio() }} />
       )}
       {modalTarjetero && (
         <ModalTarjetero cobradores={cobradores} inicial={modalTarjetero.id_cobrador} onClose={() => setModalTarjetero(null)}
           onListo={(msg, id) => { setModalTarjetero(null); mostrarAviso(`✅ ${msg}`); setTab('por_visitar'); setFiltroCobrador(String(id)); setFiltroDia(diaHoy()); setBusqueda(''); cargar(true); notificarCambio() }} />
+      )}
+      {modalNR && (
+        <ModalNoReportado cobradores={cobradores} onClose={() => setModalNR(false)}
+          onListo={msg => { setModalNR(false); mostrarAviso(`✅ ${msg}`); setTab('no_reportados'); cargar(true) }} />
+      )}
+      {detalleNR && (
+        <ModalDetalleNR r={detalleNR} esAdmin={esAdmin} onClose={() => setDetalleNR(null)}
+          onCambio={() => { setDetalleNR(null); cargar(true) }} />
       )}
       {modalBuscar && (
         <ModalBuscar onClose={() => setModalBuscar(false)}
@@ -335,26 +390,32 @@ export default function Supervision() {
 // Suma del dinero faltante de una lista de arqueos: solo diferencias
 // positivas (la tarjeta marca menos deuda que el sistema) en anomalías
 // pendientes o confirmadas — las aclaradas ya se explicaron y no cuentan.
-function ResumenFaltante({ lista, titulo, onError }) {
+function ResumenFaltante({ lista, noReportados = [], titulo, onError }) {
   const conFaltante = lista.filter(a => ['anomalia', 'confirmada'].includes(a.estado) && parseFloat(a.diferencia) > 0)
   const sinMonto = lista.filter(a => ['anomalia', 'confirmada'].includes(a.estado) && !(parseFloat(a.diferencia) > 0)).length
-  if (conFaltante.length === 0 && sinMonto === 0) return null
+  // Abonos no reportados: suma lo que el arqueo no contaba ya (monto − monto_en_arqueo)
+  const nr = noReportados.filter(r => r.estado !== 'aclarado').map(r => ({ ...r, extra: parseFloat(r.monto) - parseFloat(r.monto_en_arqueo || 0) }))
+  if (conFaltante.length === 0 && sinMonto === 0 && nr.length === 0) return null
   const porCobrador = {}
-  conFaltante.forEach(a => {
-    const k = a.cobrador?.nombre || '—'
-    porCobrador[k] ??= { pendiente: 0, confirmado: 0, cuentas: 0 }
-    porCobrador[k][a.estado === 'confirmada' ? 'confirmado' : 'pendiente'] += parseFloat(a.diferencia)
-    porCobrador[k].cuentas++
-  })
-  const total = conFaltante.reduce((t, a) => t + parseFloat(a.diferencia), 0)
+  const sumar = (nombre, monto, confirmado) => {
+    porCobrador[nombre] ??= { pendiente: 0, confirmado: 0, cuentas: 0 }
+    porCobrador[nombre][confirmado ? 'confirmado' : 'pendiente'] += monto
+    porCobrador[nombre].cuentas++
+  }
+  conFaltante.forEach(a => sumar(a.cobrador?.nombre || '—', parseFloat(a.diferencia), a.estado === 'confirmada'))
+  nr.forEach(r => sumar(r.cobrador?.nombre || '—', r.extra, r.estado === 'confirmado'))
+  const totalArqueo = conFaltante.reduce((t, a) => t + parseFloat(a.diferencia), 0)
+  const totalNR = nr.reduce((t, r) => t + r.extra, 0)
+  const total = totalArqueo + totalNR
   const confirmado = conFaltante.filter(a => a.estado === 'confirmada').reduce((t, a) => t + parseFloat(a.diferencia), 0)
+    + nr.filter(r => r.estado === 'confirmado').reduce((t, r) => t + r.extra, 0)
   return (
     <div className="bg-red-50 border border-red-300 rounded-2xl p-4 mb-4">
       <div className="flex items-baseline justify-between gap-2 flex-wrap">
-        <p className="text-sm font-semibold text-red-800">💰 Faltante detectado en {conFaltante.length} cuenta(s)</p>
+        <p className="text-sm font-semibold text-red-800">💰 Faltante detectado en {conFaltante.length + nr.length} registro(s)</p>
         <div className="flex items-center gap-3">
           <p className="text-2xl font-bold text-red-700">{fmt(total)}</p>
-          <button onClick={() => imprimirReporteFaltantes(lista, { titulo }).catch(() => onError?.('El navegador bloqueó la ventana del PDF — permite ventanas emergentes'))}
+          <button onClick={() => imprimirReporteFaltantes(lista, { titulo, noReportados }).catch(() => onError?.('El navegador bloqueó la ventana del PDF — permite ventanas emergentes'))}
             className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white text-red-700 border border-red-300 hover:bg-red-100">
             📄 PDF de faltantes
           </button>
@@ -362,6 +423,7 @@ function ResumenFaltante({ lista, titulo, onError }) {
       </div>
       <p className="text-xs text-red-700 mt-0.5">
         Confirmado: <strong>{fmt(confirmado)}</strong> · Por aclarar: <strong>{fmt(total - confirmado)}</strong>
+        {nr.length > 0 && <> · Arqueos: <strong>{fmt(totalArqueo)}</strong> · 💸 No reportados: <strong>{fmt(totalNR)}</strong></>}
       </p>
       {Object.keys(porCobrador).length > 1 && (
         <div className="mt-2 space-y-0.5">
@@ -379,6 +441,253 @@ function ResumenFaltante({ lista, titulo, onError }) {
         </p>
       )}
     </div>
+  )
+}
+
+const ESTADO_NR = {
+  por_aclarar: { label: 'Por aclarar', cls: 'bg-red-100 text-red-700' },
+  confirmado:  { label: 'Faltante confirmado', cls: 'bg-red-600 text-white' },
+  aclarado:    { label: 'Aclarado', cls: 'bg-blue-100 text-blue-700' },
+}
+
+function TarjetaNoReportado({ r, esAdmin, onClick }) {
+  return (
+    <div role="button" tabIndex={0} onClick={onClick} onKeyDown={e => { if (e.key === 'Enter') onClick() }}
+      className="text-left bg-white rounded-2xl shadow p-4 hover:shadow-md transition cursor-pointer">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-medium text-gray-800 truncate">{r.cliente?.nombre}</p>
+          <p className="text-xs text-gray-400">Cta. {r.cuenta?.numero_cuenta || r.cuenta?.folio_cuenta} · Ruta {r.cliente?.ruta || '—'}</p>
+        </div>
+        <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap ${ESTADO_NR[r.estado]?.cls}`}>{ESTADO_NR[r.estado]?.label}</span>
+      </div>
+      <p className="text-lg font-bold text-red-700 mt-2">{fmt(r.monto)} <span className="text-xs font-normal text-gray-500">anotado el {fmtFecha(r.fecha_abono)}</span></p>
+      <p className="text-xs text-gray-500">Cobrador: <strong>{r.cobrador?.nombre}</strong></p>
+      {esAdmin && <p className="text-xs text-gray-400">Registró: {r.registro?.nombre} · {fmtFecha(r.created_at)}</p>}
+      {parseFloat(r.monto_en_arqueo) > 0 && <p className="text-[11px] text-amber-700">{fmt(r.monto_en_arqueo)} ya contados en el arqueo de la cuenta</p>}
+      {r.tiene_foto && <p className="text-[11px] text-gray-400">📷 con foto</p>}
+    </div>
+  )
+}
+
+function ModalNoReportado({ cobradores, onClose, onListo }) {
+  const [q, setQ] = useState('')
+  const [resultados, setResultados] = useState([])
+  const [buscando, setBuscando] = useState(false)
+  const [cuenta, setCuenta] = useState(null)   // cuenta elegida + { saldo_actual }
+  const [idCobrador, setIdCobrador] = useState('')
+  const [fecha, setFecha] = useState('')
+  const [monto, setMonto] = useState('')
+  const [comentario, setComentario] = useState('')
+  const [foto, setFoto] = useState(null)
+  const [procesandoFoto, setProcesandoFoto] = useState(false)
+  const [guardando, setGuardando] = useState(false)
+  const [error, setError] = useState('')
+  const clave = useRef(null)
+
+  useEffect(() => {
+    if (cuenta || q.trim().length < 2) { setResultados([]); return }
+    const t = setTimeout(async () => {
+      setBuscando(true)
+      try { const r = await api.get('/auditorias/buscar', { params: { q: q.trim() }, timeout: 10000 }); setResultados(r.data); setError('') }
+      catch { setError('No se pudo buscar (revisa tu conexión)') }
+      setBuscando(false)
+    }, 350)
+    return () => clearTimeout(t)
+  }, [q, cuenta])
+
+  const elegir = async (c) => {
+    setError('')
+    try {
+      const r = await api.get(`/abonos-no-reportados/cuenta/${c.id_cuenta}`, { timeout: 10000 })
+      setCuenta({ ...c, saldo_actual: r.data.saldo_actual })
+      setIdCobrador(r.data.id_cobrador_sugerido ? String(r.data.id_cobrador_sugerido) : '')
+    } catch (err) { setError(err.response?.data?.error || 'No se pudo cargar la cuenta (revisa tu conexión)') }
+  }
+
+  const procesarFoto = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setProcesandoFoto(true)
+    try { setFoto(await comprimirImagen(file, 1280, 0.7)) }
+    catch { setError('No se pudo procesar la foto') }
+    finally { setProcesandoFoto(false) }
+  }
+
+  const guardar = async () => {
+    setError('')
+    const m = parseFloat(monto)
+    if (!idCobrador) { setError('Elige el cobrador responsable'); return }
+    if (!fecha) { setError('Captura la fecha que tiene anotada el abono'); return }
+    if (!m || m <= 0) { setError('Captura el monto'); return }
+    if (m > parseFloat(cuenta.saldo_actual)) { setError(`El abono es mayor al saldo de la cuenta (${fmt(cuenta.saldo_actual)})`); return }
+    const nombreCob = cobradores.find(c => String(c.id_usuario) === idCobrador)?.nombre
+    if (!confirm(`¿Registrar abono no reportado de ${fmt(m)} a cargo de ${nombreCob}? Se le bajará el saldo al cliente y sumará al faltante del cobrador.`)) return
+    setGuardando(true)
+    if (!clave.current) clave.current = crypto.randomUUID()
+    try {
+      const r = await api.post('/abonos-no-reportados', {
+        id_cuenta: cuenta.id_cuenta, id_cobrador: parseInt(idCobrador), monto: m, fecha_abono: fecha,
+        comentario, foto, idempotency_key: clave.current,
+      }, { timeout: 30000 })
+      onListo(r.data.mensaje)
+    } catch (err) {
+      setError(err.response?.data?.error || 'No se pudo guardar (revisa tu conexión e intenta de nuevo)')
+      setGuardando(false)
+    }
+  }
+
+  return (
+    <Modal titulo="💸 Abono no reportado" onClose={onClose}>
+      {!cuenta ? (
+        <>
+          <p className="text-sm text-gray-500">Busca la cuenta del cliente que tiene el abono anotado en la tarjeta.</p>
+          <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Ej: 245-C o Juan Pérez" className={INPUT} />
+          {buscando && <p className="text-xs text-gray-400">Buscando…</p>}
+          <div className="space-y-2">
+            {resultados.map(c => (
+              <button key={c.id_cuenta} onClick={() => elegir(c)} className="w-full text-left border border-gray-200 rounded-lg p-2 hover:bg-gray-50">
+                <p className="text-sm font-medium text-gray-800 truncate">{c.cliente?.nombre}</p>
+                <p className="text-xs text-gray-400">{c.numero_cuenta || c.folio_cuenta} · {c.cliente?.colonia || '—'} · Ruta {c.cliente?.ruta || '—'}</p>
+              </button>
+            ))}
+            {!buscando && q.trim().length >= 2 && resultados.length === 0 && !error && <p className="text-sm text-gray-400 text-center">Sin resultados</p>}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="bg-gray-50 rounded-xl p-3 text-sm flex items-start justify-between gap-2">
+            <div>
+              <p className="font-medium text-gray-800">{cuenta.cliente?.nombre}</p>
+              <p className="text-xs text-gray-500">Cta. {cuenta.numero_cuenta || cuenta.folio_cuenta} · Ruta {cuenta.cliente?.ruta || '—'} · Saldo en sistema {fmt(cuenta.saldo_actual)}</p>
+            </div>
+            <button onClick={() => { setCuenta(null); setResultados([]) }} className="text-xs text-indigo-600 shrink-0">Cambiar</button>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Cobrador responsable *</label>
+            <select value={idCobrador} onChange={e => setIdCobrador(e.target.value)} className={INPUT}>
+              <option value="">Elige…</option>
+              {cobradores.map(c => <option key={c.id_usuario} value={c.id_usuario}>{c.nombre}</option>)}
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Fecha anotada *</label>
+              <input type="date" max={hoyLocal()} value={fecha} onChange={e => setFecha(e.target.value)} className={INPUT} />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Monto *</label>
+              <input type="number" step="0.01" min="0" inputMode="decimal" value={monto} onChange={e => setMonto(e.target.value)} placeholder="0.00" className={`${INPUT} font-bold`} />
+            </div>
+          </div>
+          <p className="text-[11px] text-gray-500">Si hay varios abonos sin reportar en la misma tarjeta, registra cada uno por separado con su fecha.</p>
+          <div>
+            <p className="text-xs font-medium text-gray-600 mb-1">Foto de la tarjeta (evidencia)</p>
+            {foto ? (
+              <div className="flex items-center gap-3">
+                <img src={foto} alt="Tarjeta" className="w-20 h-20 object-cover rounded-lg border" />
+                <button type="button" onClick={() => setFoto(null)} className="text-xs text-red-600 font-medium">Quitar foto</button>
+              </div>
+            ) : (
+              <label className={`flex items-center justify-center bg-white border border-indigo-300 rounded-lg px-3 py-2 text-xs font-medium text-indigo-700 cursor-pointer hover:bg-indigo-50 ${procesandoFoto ? 'opacity-50 pointer-events-none' : ''}`}>
+                {procesandoFoto ? 'Procesando…' : '📷 Foto / galería'}
+                <input type="file" accept="image/*" className="hidden" onChange={procesarFoto} />
+              </label>
+            )}
+          </div>
+          <textarea rows={2} value={comentario} onChange={e => setComentario(e.target.value)} className={INPUT}
+            placeholder="Ej: anotado en la tarjeta del cobrador, el cliente lo confirma" />
+          {error && <p className="text-red-600 text-sm">{error}</p>}
+          <button onClick={guardar} disabled={guardando || procesandoFoto}
+            className="w-full py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-sm font-medium disabled:opacity-50">
+            {guardando ? 'Guardando…' : '💾 Registrar abono no reportado'}
+          </button>
+        </>
+      )}
+      {!cuenta && error && <p className="text-red-600 text-sm">{error}</p>}
+    </Modal>
+  )
+}
+
+function ModalDetalleNR({ r, esAdmin, onClose, onCambio }) {
+  const [foto, setFoto] = useState(null)
+  const [nota, setNota] = useState('')
+  const [guardando, setGuardando] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!r.tiene_foto) return
+    api.get(`/abonos-no-reportados/${r.id_abono_nr}/foto`, { timeout: 20000 }).then(x => setFoto(x.data.foto)).catch(() => {})
+  }, [r])
+
+  const subirFoto = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setGuardando(true); setError('')
+    try {
+      const f = await comprimirImagen(file, 1280, 0.7)
+      await api.put(`/abonos-no-reportados/${r.id_abono_nr}/foto`, { foto: f }, { timeout: 30000 })
+      setFoto(f)
+    } catch (err) { setError(err.response?.data?.error || 'No se pudo guardar la foto') }
+    setGuardando(false)
+  }
+
+  const resolver = async (decision) => {
+    if (!nota.trim()) { setError('Escribe una nota de cómo se resolvió'); return }
+    if (decision === 'confirmado' && !confirm('¿Confirmar el faltante del cobrador?')) return
+    setGuardando(true); setError('')
+    try {
+      await api.put(`/abonos-no-reportados/${r.id_abono_nr}/resolver`, { decision, nota }, { timeout: 15000 })
+      onCambio()
+    } catch (err) { setError(err.response?.data?.error || 'No se pudo guardar'); setGuardando(false) }
+  }
+
+  return (
+    <Modal titulo={r.cliente?.nombre} onClose={onClose} subtitulo={
+      <p className="text-xs text-gray-400">Cta. {r.cuenta?.numero_cuenta || r.cuenta?.folio_cuenta} · Cobrador: <strong>{r.cobrador?.nombre}</strong> · Registró: {r.registro?.nombre}</p>
+    }>
+      <div className="flex items-center gap-2 flex-wrap text-xs text-gray-500">
+        <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${ESTADO_NR[r.estado]?.cls}`}>{ESTADO_NR[r.estado]?.label}</span>
+        <span>Registrado {fmtFechaHora(r.created_at)}</span>
+      </div>
+      <div className="bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-800 space-y-1">
+        <p>Abono de <strong>{fmt(r.monto)}</strong> anotado el <strong>{fmtFecha(r.fecha_abono)}</strong>, no registrado ni entregado.</p>
+        <p className="text-xs">Saldo del cliente: {fmt(r.pago?.saldo_anterior)} → {fmt(r.pago?.saldo_nuevo)} (ya aplicado)</p>
+        {parseFloat(r.monto_en_arqueo) > 0 && <p className="text-xs">{fmt(r.monto_en_arqueo)} ya estaban contados en el arqueo de esta cuenta: al faltante solo suman {fmt(parseFloat(r.monto) - parseFloat(r.monto_en_arqueo))}.</p>}
+      </div>
+      {r.comentario && <div className="bg-gray-50 rounded-xl p-3 text-sm"><p className="text-xs font-semibold text-gray-500 mb-1">Comentario</p>{r.comentario}</div>}
+      <div>
+        <p className="text-xs font-semibold text-gray-500 mb-1">Foto de la tarjeta</p>
+        {foto ? <img src={foto} alt="Tarjeta" className="rounded-lg border w-full" />
+          : r.tiene_foto ? <p className="text-xs text-gray-400">Cargando…</p> : <p className="text-xs text-gray-400">Sin foto</p>}
+        <label className={`inline-block mt-2 text-xs text-indigo-600 font-medium cursor-pointer ${guardando ? 'opacity-50 pointer-events-none' : ''}`}>
+          {foto || r.tiene_foto ? '📷 Cambiar foto' : '+📷 Agregar foto'}
+          <input type="file" accept="image/*" className="hidden" onChange={subirFoto} />
+        </label>
+      </div>
+      {r.estado !== 'por_aclarar' && (
+        <div className={`rounded-xl p-3 text-sm ${r.estado === 'confirmado' ? 'bg-red-50 border border-red-300 text-red-800' : 'bg-blue-50 border border-blue-200 text-blue-800'}`}>
+          <p className="text-xs font-semibold mb-1">{ESTADO_NR[r.estado].label} por {r.resolvio?.nombre} el {fmtFecha(r.fecha_resolucion)}</p>
+          {r.nota_resolucion}
+        </div>
+      )}
+      {error && <p className="text-red-600 text-sm">{error}</p>}
+      {esAdmin && r.estado === 'por_aclarar' && (
+        <div className="border-t pt-4 space-y-2">
+          <p className="text-sm font-semibold text-gray-700">Resolver</p>
+          <textarea rows={2} value={nota} onChange={e => setNota(e.target.value)} className={INPUT}
+            placeholder="Ej: el cobrador entregó el dinero / se le descontará de su comisión…" />
+          <div className="flex gap-2">
+            <button onClick={() => resolver('aclarado')} disabled={guardando}
+              className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium disabled:opacity-50">✓ Aclarado (entregó el dinero)</button>
+            <button onClick={() => resolver('confirmado')} disabled={guardando}
+              className="flex-1 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm font-medium disabled:opacity-50">⚠ Confirmar faltante</button>
+          </div>
+        </div>
+      )}
+    </Modal>
   )
 }
 
@@ -633,6 +942,7 @@ function ModalArqueo({ a, esAdmin, onClose, onRegistrado, onCancelado }) {
       foto_tarjeta: foto,
       latitud: gps?.lat ?? null,
       longitud: gps?.lng ?? null,
+      ...(a._repaso && { repaso: true }),
       ...intento.current,
     }
     const encolar = () => {
@@ -702,6 +1012,13 @@ function ModalArqueo({ a, esAdmin, onClose, onRegistrado, onCancelado }) {
         {cl?.telefono && <p><strong>Teléfono:</strong> <a href={`tel:${cl.telefono}`} className="text-blue-600">{cl.telefono}</a></p>}
         {a.motivos_seleccion?.length > 0 && <p className="text-xs text-amber-700">⚠ Poner atención: {a.motivos_seleccion.join(' · ')}</p>}
       </div>
+
+      {a._repaso && (
+        <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-800 space-y-1">
+          <p>🔁 <strong>Repaso.</strong> 1ª visita {fmtFechaHora(a.fecha_auditoria)}: no localizado{a.comentario ? ` — ${a.comentario}` : ''}.</p>
+          <p>Si ya le cobraste y lo anotaste en la tarjeta, captura el saldo <strong>de antes de tu abono</strong> (si no, saldrá como faltante) y registra el abono después de guardar.</p>
+        </div>
+      )}
 
       <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-3 text-xs text-indigo-800">
         🔒 El saldo del sistema no se muestra a propósito. Captura solo lo que marca la tarjeta y lo que diga el cliente;
@@ -940,7 +1257,7 @@ function ResultadoComparacion({ a }) {
   )
 }
 
-function ModalDetalle({ id, esAdmin, onClose, onResuelto }) {
+function ModalDetalle({ id, esAdmin, onClose, onResuelto, onRepaso }) {
   const [a, setA] = useState(null)
   const [error, setError] = useState('')
   const [nota, setNota] = useState('')
@@ -1039,6 +1356,13 @@ function ModalDetalle({ id, esAdmin, onClose, onResuelto }) {
             <p className="text-[11px] text-amber-700 mt-1">⚠ = capturado después de la visita del auditor</p>
           )}
         </div>
+      )}
+
+      {a.estado === 'no_realizada' && (
+        <button onClick={() => onRepaso(a)}
+          className="w-full py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-sm font-medium">
+          🔁 Lo encontré en el repaso — capturar tarjeta
+        </button>
       )}
 
       {['aclarada', 'confirmada'].includes(a.estado) && (

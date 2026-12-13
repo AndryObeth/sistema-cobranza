@@ -67,7 +67,7 @@ export function buildTicketHtml(datos, recursos) {
   const horaStr  = fecha.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Mexico_City' })
   const folioPago = `TICKET-${String(id_pago).padStart(6, '0')}`
   const origenStr = { domicilio: 'Domicilio', calle: 'Calle', oficina: 'Oficina' }[origen_pago] || origen_pago
-  const tipoStr   = { abono: 'Abono', liquidacion: 'Liquidación', pago_extra: 'Pago extra', recuperacion_enganche: 'Rec. enganche' }[tipo_pago] || tipo_pago
+  const tipoStr   = { abono: 'Abono', liquidacion: 'Liquidación', pago_extra: 'Pago extra', recuperacion_enganche: 'Rec. enganche', abono_no_reportado: 'Abono no reportado' }[tipo_pago] || tipo_pago
 
   return `<!DOCTYPE html>
 <html lang="es">
@@ -186,7 +186,7 @@ export function formatearTextoTicket(datos) {
   const center   = (s) => { const p = Math.max(0, Math.floor((W - s.length) / 2)); return ' '.repeat(p) + s }
   const row      = (l, r) => { const sp = Math.max(1, W - l.length - r.length); return l + ' '.repeat(sp) + r }
   const nombre   = (datos.cliente_nombre || '').substring(0, 20)
-  const tipoStr  = { abono: 'Abono', liquidacion: 'Liquidacion', pago_extra: 'Pago extra', recuperacion_enganche: 'Rec. enganche' }[datos.tipo_pago] || datos.tipo_pago || ''
+  const tipoStr  = { abono: 'Abono', liquidacion: 'Liquidacion', pago_extra: 'Pago extra', recuperacion_enganche: 'Rec. enganche', abono_no_reportado: 'Abono no reportado' }[datos.tipo_pago] || datos.tipo_pago || ''
   const wrap     = (s) => (s.match(/.{1,32}/g) || [s]) // parte lineas > 32 chars
   const lineasProd = (datos.productos || [])
     .filter(p => p?.nombre)

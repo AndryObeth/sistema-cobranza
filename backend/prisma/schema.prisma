@@ -53,6 +53,9 @@ model Usuario {
   auditorias_como_cobrador   AuditoriaCuenta[] @relation("AuditoriaCobrador")
   auditorias_como_supervisor AuditoriaCuenta[] @relation("AuditoriaSupervisor")
   auditorias_resueltas       AuditoriaCuenta[] @relation("AuditoriaResolvio")
+  abonos_nr_como_cobrador    AbonoNoReportado[] @relation("AbonoNRCobrador")
+  abonos_nr_registrados      AbonoNoReportado[] @relation("AbonoNRRegistro")
+  abonos_nr_resueltos        AbonoNoReportado[] @relation("AbonoNRResolvio")
 
   @@map("usuarios")
 }
@@ -102,6 +105,7 @@ model Cliente {
   ubicaciones    UbicacionCliente[]
   cambios        CambioCliente[]
   auditorias     AuditoriaCuenta[]
+  abonos_no_reportados AbonoNoReportado[]
 
   @@map("clientes")
 }
@@ -355,6 +359,7 @@ model Cuenta {
   cliente           Cliente  @relation(fields: [id_cliente], references: [id_cliente])
   pagos             Pago[]
   auditorias        AuditoriaCuenta[]
+  abonos_no_reportados AbonoNoReportado[]
   supervisor_visita Usuario? @relation("SupervisorVisitaCuenta", fields: [id_supervisor_visita], references: [id_usuario])
   admin_aprobacion  Usuario? @relation("AdminAprobacionCuenta", fields: [id_admin_aprobacion], references: [id_usuario])
 
@@ -418,6 +423,7 @@ model Pago {
   detalles_corte       DetalleCorteCorador[]
   comprobante          ComprobantePago?
   auditoria            AuditoriaCuenta? @relation(fields: [id_auditoria], references: [id_auditoria])
+  abono_no_reportado   AbonoNoReportado?
 
   @@index([id_auditoria])
   @@map("pagos")
@@ -448,6 +454,7 @@ enum TipoPago {
   pago_extra
   enganche_inicial
   descuento
+  abono_no_reportado // abono que el cliente pagó y el cobrador no registró ni entregó (Supervisión)
 }
 enum OrigenPago {
   domicilio
@@ -877,6 +884,7 @@ model AuditoriaCuenta {
   supervisor Usuario  @relation("AuditoriaSupervisor", fields: [id_supervisor], references: [id_usuario])
   resolvio   Usuario? @relation("AuditoriaResolvio", fields: [id_resolvio], references: [id_usuario])
   pagos_supervision Pago[]
+  abonos_no_reportados AbonoNoReportado[]
 
   @@index([estado])
   @@index([id_cuenta])
@@ -929,4 +937,48 @@ model ReciboDeposito {
 
   @@index([fecha])
   @@map("recibos_deposito")
+}
+
+// Abonos que el cliente SÍ pagó (anotados en la tarjeta del cobrador / del
+// cliente) pero que el cobrador nunca registró ni entregó. Los captura el
+// supervisor o el admin; bajan el saldo del cliente con un Pago tipo
+// abono_no_reportado (sin comisión, fuera de cortes y de lo cobrado) y suman
+// al faltante del cobrador. monto_en_arqueo = parte que ya estaba contada en
+// la diferencia de un arqueo de la misma cuenta (para no sumarla dos veces).
+model AbonoNoReportado {
+  id_abono_nr      Int      @id @default(autoincrement())
+  id_cuenta        Int
+  id_cliente       Int
+  id_cobrador      Int      // cobrador responsable del dinero
+  id_registro      Int      // supervisor/admin que lo capturó
+  id_pago          Int      @unique
+  id_auditoria     Int?     // arqueo de la misma cuenta que ya lo contaba
+  fecha_abono      DateTime // fecha anotada en la tarjeta
+  monto            Decimal  @db.Decimal(10, 2)
+  monto_en_arqueo  Decimal  @default(0) @db.Decimal(10, 2)
+  comentario       String?
+  foto             String?  // data URI de la tarjeta
+  estado           EstadoAbonoNoReportado @default(por_aclarar)
+  nota_resolucion  String?
+  id_resolvio      Int?
+  fecha_resolucion DateTime?
+  created_at       DateTime @default(now())
+
+  cuenta    Cuenta           @relation(fields: [id_cuenta], references: [id_cuenta])
+  cliente   Cliente          @relation(fields: [id_cliente], references: [id_cliente])
+  cobrador  Usuario          @relation("AbonoNRCobrador", fields: [id_cobrador], references: [id_usuario])
+  registro  Usuario          @relation("AbonoNRRegistro", fields: [id_registro], references: [id_usuario])
+  resolvio  Usuario?         @relation("AbonoNRResolvio", fields: [id_resolvio], references: [id_usuario])
+  pago      Pago             @relation(fields: [id_pago], references: [id_pago])
+  auditoria AuditoriaCuenta? @relation(fields: [id_auditoria], references: [id_auditoria])
+
+  @@index([id_cobrador])
+  @@index([id_cuenta])
+  @@map("abonos_no_reportados")
+}
+
+enum EstadoAbonoNoReportado {
+  por_aclarar
+  confirmado
+  aclarado
 }
