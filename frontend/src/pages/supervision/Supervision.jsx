@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext.jsx'
 import { comprimirImagen } from '../../utils/imagen.js'
 import { encolarArqueo, encolarPago } from '../../utils/offlineQueue.js'
 import { generarTicket, compartirTicket } from '../../utils/ticket.js'
+import { imprimirReporteFaltantes } from '../../utils/reporteFaltantes.js'
 
 // Supervisión de cobradores — "arqueo de tarjeta".
 // El supervisor recorre durante la semana el tarjetero COMPLETO de un
@@ -284,7 +285,10 @@ export default function Supervision() {
         }
         return (
           <>
-          {tab !== 'por_visitar' && <ResumenFaltante lista={lista} />}
+          {tab !== 'por_visitar' && (
+            <ResumenFaltante lista={lista} onError={mostrarAviso}
+              titulo={cobradores.find(c => String(c.id_usuario) === filtroCobrador)?.nombre || ''} />
+          )}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {lista.map(a => (
               <TarjetaAuditoria key={a.id_auditoria} a={a} esAdmin={esAdmin}
@@ -319,7 +323,7 @@ export default function Supervision() {
 // Suma del dinero faltante de una lista de arqueos: solo diferencias
 // positivas (la tarjeta marca menos deuda que el sistema) en anomalías
 // pendientes o confirmadas — las aclaradas ya se explicaron y no cuentan.
-function ResumenFaltante({ lista }) {
+function ResumenFaltante({ lista, titulo, onError }) {
   const conFaltante = lista.filter(a => ['anomalia', 'confirmada'].includes(a.estado) && parseFloat(a.diferencia) > 0)
   const sinMonto = lista.filter(a => ['anomalia', 'confirmada'].includes(a.estado) && !(parseFloat(a.diferencia) > 0)).length
   if (conFaltante.length === 0 && sinMonto === 0) return null
@@ -336,7 +340,13 @@ function ResumenFaltante({ lista }) {
     <div className="bg-red-50 border border-red-300 rounded-2xl p-4 mb-4">
       <div className="flex items-baseline justify-between gap-2 flex-wrap">
         <p className="text-sm font-semibold text-red-800">💰 Faltante detectado en {conFaltante.length} cuenta(s)</p>
-        <p className="text-2xl font-bold text-red-700">{fmt(total)}</p>
+        <div className="flex items-center gap-3">
+          <p className="text-2xl font-bold text-red-700">{fmt(total)}</p>
+          <button onClick={() => imprimirReporteFaltantes(lista, { titulo }).catch(() => onError?.('El navegador bloqueó la ventana del PDF — permite ventanas emergentes'))}
+            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white text-red-700 border border-red-300 hover:bg-red-100">
+            📄 PDF de faltantes
+          </button>
+        </div>
       </div>
       <p className="text-xs text-red-700 mt-0.5">
         Confirmado: <strong>{fmt(confirmado)}</strong> · Por aclarar: <strong>{fmt(total - confirmado)}</strong>
