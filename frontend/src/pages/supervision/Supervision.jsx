@@ -116,6 +116,7 @@ export default function Supervision() {
   const [cobradores, setCobradores] = useState([])
   const [revisiones, setRevisiones] = useState([])
   const [noReportados, setNoReportados] = useState([])
+  const [sinAplicar, setSinAplicar] = useState(null) // faltantes confirmados aún no cobrados al cobrador (admin)
   const [modalNR, setModalNR] = useState(false)
   const [detalleNR, setDetalleNR] = useState(null)
   const [filtroDia, setFiltroDia] = useState(diaHoy())
@@ -147,6 +148,7 @@ export default function Supervision() {
     if (co.status === 'fulfilled') setCobradores(co.value)
     if (rv.status === 'fulfilled') setRevisiones(rv.value)
     if (nr.status === 'fulfilled') setNoReportados(nr.value)
+    api.get('/auditorias/faltantes/sin-aplicar', { timeout: 15000 }).then(r => setSinAplicar(r.data)).catch(() => {})
     if (!silencioso) setCargando(false)
   }, [])
 
@@ -335,6 +337,7 @@ export default function Supervision() {
         <div className="bg-white rounded-2xl shadow p-12 text-center text-gray-500">Cargando...</div>
       ) : tab === 'no_reportados' ? (
         <>
+          {esAdmin && <AplicarFaltantes info={sinAplicar} onListo={msg => { mostrarAviso(msg); cargar(true) }} />}
           <ResumenFaltante lista={[]} noReportados={nrFiltrado} onError={mostrarAviso}
             titulo={cobradores.find(c => String(c.id_usuario) === filtroCobrador)?.nombre || ''} />
           {nrFiltrado.length === 0 ? (
@@ -354,8 +357,11 @@ export default function Supervision() {
         // una anomalía sale de esta lista, pero su faltante sigue contando).
         const listaResumen = tab === 'anomalias' ? [...anFiltrado, ...filtrar(historial).filter(a => a.estado === 'confirmada' && (esAdmin || !a.supervision_cerrada))] : lista
         const resumen = tab !== 'por_visitar' && (
-          <ResumenFaltante lista={listaResumen} noReportados={filtrar(noReportados)} onError={mostrarAviso}
-            titulo={cobradores.find(c => String(c.id_usuario) === filtroCobrador)?.nombre || ''} />
+          <>
+            {esAdmin && <AplicarFaltantes info={sinAplicar} onListo={msg => { mostrarAviso(msg); cargar(true) }} />}
+            <ResumenFaltante lista={listaResumen} noReportados={filtrar(noReportados)} onError={mostrarAviso}
+              titulo={cobradores.find(c => String(c.id_usuario) === filtroCobrador)?.nombre || ''} />
+          </>
         )
         if (lista.length === 0) {
           return (
@@ -399,7 +405,7 @@ export default function Supervision() {
       {detalleAbierto && (
         <ModalDetalle id={detalleAbierto} esAdmin={esAdmin} onClose={() => setDetalleAbierto(null)}
           onRepaso={a => { setDetalleAbierto(null); setArqueoAbierto({ ...a, _repaso: true }) }}
-          onResuelto={() => { setDetalleAbierto(null); cargar(true); notificarCambio() }} />
+          onResuelto={msg => { setDetalleAbierto(null); if (msg) mostrarAviso(msg); cargar(true); notificarCambio() }} />
       )}
       {modalTarjetero && (
         <ModalTarjetero cobradores={cobradores} inicial={modalTarjetero.id_cobrador} onClose={() => setModalTarjetero(null)}
@@ -411,7 +417,7 @@ export default function Supervision() {
       )}
       {detalleNR && (
         <ModalDetalleNR r={detalleNR} esAdmin={esAdmin} onClose={() => setDetalleNR(null)}
-          onCambio={() => { setDetalleNR(null); cargar(true) }} />
+          onCambio={msg => { setDetalleNR(null); if (msg) mostrarAviso(msg); cargar(true) }} />
       )}
       {modalBuscar && (
         <ModalBuscar onClose={() => setModalBuscar(false)}
@@ -424,6 +430,36 @@ export default function Supervision() {
 // Suma del dinero faltante de una lista de arqueos: solo diferencias
 // positivas (la tarjeta marca menos deuda que el sistema) en anomalías
 // pendientes o confirmadas — las aclaradas ya se explicaron y no cuentan.
+// Faltantes confirmados antes de que existiera el ajuste automático: con un
+// botón se ajustan los saldos de los clientes y se cargan a los cobradores.
+function AplicarFaltantes({ info, onListo }) {
+  const [aplicando, setAplicando] = useState(false)
+  const [error, setError] = useState('')
+  if (!info || (info.arqueos + info.no_reportados) === 0) return null
+  const aplicar = async () => {
+    if (!confirm(`Se aplicarán ${info.arqueos + info.no_reportados} faltante(s) confirmados por ${fmt(info.monto)}:\n\n• Arqueos: el saldo del cliente baja hasta lo que marca su tarjeta.\n• Todos: el monto se carga al préstamo del cobrador (Préstamos Empleados).\n\n¿Continuar?`)) return
+    setAplicando(true); setError('')
+    try {
+      const r = await api.post('/auditorias/faltantes/aplicar', {}, { timeout: 180000 })
+      onListo(r.data.mensaje + (r.data.errores?.length ? ` (con ${r.data.errores.length} error(es): ${r.data.errores.join('; ')})` : ''))
+    } catch (err) { setError(err.response?.data?.error || 'No se pudo aplicar (revisa tu conexión)') }
+    setAplicando(false)
+  }
+  return (
+    <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 mb-4 flex items-center justify-between gap-3 flex-wrap">
+      <div className="text-sm text-amber-900">
+        <p className="font-semibold">⏳ {info.arqueos + info.no_reportados} faltante(s) confirmados sin cobrar al cobrador · {fmt(info.monto)}</p>
+        <p className="text-xs">Al aplicarlos, el saldo de cada cliente queda igual a su tarjeta y el monto se carga al préstamo del cobrador.</p>
+        {error && <p className="text-xs text-red-600 mt-1">{error}</p>}
+      </div>
+      <button onClick={aplicar} disabled={aplicando}
+        className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-sm font-medium disabled:opacity-50">
+        {aplicando ? 'Aplicando…' : 'Aplicar faltantes confirmados'}
+      </button>
+    </div>
+  )
+}
+
 function ResumenFaltante({ lista, noReportados = [], titulo, onError }) {
   const conFaltante = lista.filter(a => ['anomalia', 'confirmada'].includes(a.estado) && parseFloat(a.diferencia) > 0)
   const sinMonto = lista.filter(a => ['anomalia', 'confirmada'].includes(a.estado) && !(parseFloat(a.diferencia) > 0)).length
@@ -671,11 +707,11 @@ function ModalDetalleNR({ r, esAdmin, onClose, onCambio }) {
 
   const resolver = async (decision) => {
     if (!nota.trim()) { setError('Escribe una nota de cómo se resolvió'); return }
-    if (decision === 'confirmado' && !confirm('¿Confirmar el faltante del cobrador?')) return
+    if (decision === 'confirmado' && !confirm('¿Confirmar el faltante? Se cargará al préstamo del cobrador en Préstamos Empleados.')) return
     setGuardando(true); setError('')
     try {
-      await api.put(`/abonos-no-reportados/${r.id_abono_nr}/resolver`, { decision, nota }, { timeout: 15000 })
-      onCambio()
+      const res = await api.put(`/abonos-no-reportados/${r.id_abono_nr}/resolver`, { decision, nota }, { timeout: 30000 })
+      onCambio(res.data?.mensaje)
     } catch (err) { setError(err.response?.data?.error || 'No se pudo guardar'); setGuardando(false) }
   }
 
@@ -706,6 +742,9 @@ function ModalDetalleNR({ r, esAdmin, onClose, onCambio }) {
         <div className={`rounded-xl p-3 text-sm ${r.estado === 'confirmado' ? 'bg-red-50 border border-red-300 text-red-800' : 'bg-blue-50 border border-blue-200 text-blue-800'}`}>
           <p className="text-xs font-semibold mb-1">{ESTADO_NR[r.estado].label} por {r.resolvio?.nombre} el {fmtFecha(r.fecha_resolucion)}</p>
           {r.nota_resolucion}
+          {r.estado === 'confirmado' && (r.id_movimiento_prestamo
+            ? <p className="text-xs mt-2 pt-2 border-t border-red-200">✅ {fmt(parseFloat(r.monto) - parseFloat(r.monto_en_arqueo || 0))} cargados al préstamo de {r.cobrador?.nombre}</p>
+            : parseFloat(r.monto) - parseFloat(r.monto_en_arqueo || 0) > 0 && <p className="text-xs mt-2 pt-2 border-t border-red-200">⏳ Aún no se carga al cobrador (usa "Aplicar faltantes confirmados").</p>)}
         </div>
       )}
       {error && <p className="text-red-600 text-sm">{error}</p>}
@@ -1401,11 +1440,13 @@ function ModalDetalle({ id, esAdmin, onClose, onResuelto, onRepaso }) {
 
   const resolver = async (decision) => {
     if (!nota.trim()) { setError('Escribe una nota de cómo se resolvió'); return }
-    if (decision === 'confirmada' && !confirm('¿Confirmar que hubo un faltante del cobrador?')) return
+    if (decision === 'confirmada' && !confirm(parseFloat(a.diferencia) > 0
+      ? `¿Confirmar el faltante de ${fmt(a.diferencia)}?\n\nEl saldo del cliente bajará hasta lo que marca su tarjeta y el monto se cargará al préstamo del cobrador (Préstamos Empleados).`
+      : '¿Confirmar que hubo un faltante del cobrador?')) return
     setGuardando(true); setError('')
     try {
-      await api.put(`/auditorias/${id}/resolver`, { decision, nota }, { timeout: 15000 })
-      onResuelto()
+      const res = await api.put(`/auditorias/${id}/resolver`, { decision, nota }, { timeout: 30000 })
+      onResuelto(res.data?.mensaje)
     } catch (err) {
       setError(err.response?.data?.error || 'No se pudo guardar (revisa tu conexión)')
       setGuardando(false)
@@ -1472,7 +1513,7 @@ function ModalDetalle({ id, esAdmin, onClose, onResuelto, onRepaso }) {
                     <tr key={p.id_pago} className={`border-t border-gray-100 ${despues ? 'bg-amber-50' : ''}`}>
                       <td className="py-1">{fmtFecha(p.fecha_pago)}</td>
                       <td className={despues ? 'text-amber-700 font-medium' : 'text-gray-500'}>{fmtFechaHora(p.created_at)}{despues && ' ⚠'}</td>
-                      <td className="text-right">{fmt(p.monto_pago)}{p.tipo_pago !== 'abono' && <span className="text-gray-400"> ({p.tipo_pago.replace(/_/g, ' ')})</span>}</td>
+                      <td className="text-right">{fmt(p.monto_pago)}{p.tipo_pago !== 'abono' && <span className={p.tipo_pago === 'ajuste_faltante' ? 'text-red-500' : 'text-gray-400'}> ({p.tipo_pago === 'ajuste_faltante' ? 'ajuste por faltante' : p.tipo_pago.replace(/_/g, ' ')})</span>}</td>
                       <td className="text-right text-gray-500">{fmt(p.saldo_nuevo)}</td>
                       <td className="pl-2 text-gray-500">{p.cobrador?.nombre}{enSupervision && <span className="ml-1 px-1.5 py-0.5 bg-green-100 text-green-700 rounded-full text-[10px]">💵 en supervisión</span>}</td>
                     </tr>
@@ -1498,6 +1539,14 @@ function ModalDetalle({ id, esAdmin, onClose, onResuelto, onRepaso }) {
         <div className={`rounded-xl p-3 text-sm ${a.estado === 'confirmada' ? 'bg-red-50 border border-red-300 text-red-800' : 'bg-blue-50 border border-blue-200 text-blue-800'}`}>
           <p className="text-xs font-semibold mb-1">{a.estado === 'confirmada' ? 'Faltante confirmado' : 'Aclarada'} por {a.resolvio?.nombre} el {fmtFecha(a.fecha_resolucion)}</p>
           {a.nota_resolucion}
+          {a.faltante_aplicado && (
+            <p className="text-xs mt-2 pt-2 border-t border-red-200">
+              ✅ Aplicado el {fmtFecha(a.fecha_faltante_aplicado)}: saldo del cliente −{fmt(a.monto_ajuste_saldo)} (igual a su tarjeta) · {fmt(a.monto_cargo_cobrador)} cargados al préstamo de {a.cobrador?.nombre}
+            </p>
+          )}
+          {a.estado === 'confirmada' && !a.faltante_aplicado && parseFloat(a.diferencia) > 0 && (
+            <p className="text-xs mt-2 pt-2 border-t border-red-200">⏳ Aún no se ajusta el saldo ni se carga al cobrador (usa "Aplicar faltantes confirmados").</p>
+          )}
         </div>
       )}
 

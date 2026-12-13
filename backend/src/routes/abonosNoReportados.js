@@ -4,6 +4,7 @@ const { PrismaClient } = require('@prisma/client')
 const auth = require('../middlewares/auth')
 const { calcularSemanasAtraso, calcularEstadoPorAtraso } = require('../utils/atraso')
 const prisma = new PrismaClient()
+const { aplicarFaltanteNR, OPC_TX } = require('../utils/faltantes')
 
 // Abonos no reportados (Supervisión → 💸 No reportados).
 // Abonos que el cliente SÍ pagó —anotados en la tarjeta del cobrador o del
@@ -40,7 +41,7 @@ const conFlag = r => {
 // activo); si no, el que tiene la ruta del cliente; si no, el de la venta.
 async function cobradorDeCuenta(cuenta) {
   const ultimo = await prisma.pago.findFirst({
-    where: { id_cuenta: cuenta.id_cuenta, tipo_pago: { notIn: ['descuento', 'enganche_inicial'] }, id_auditoria: null },
+    where: { id_cuenta: cuenta.id_cuenta, tipo_pago: { notIn: ['descuento', 'enganche_inicial', 'ajuste_faltante'] }, id_auditoria: null },
     orderBy: { fecha_pago: 'desc' },
     select: { cobrador: { select: { id_usuario: true, rol: true, activo: true } } },
   })
@@ -218,12 +219,19 @@ router.put('/:id/resolver', auth, async (req, res) => {
     const r = await prisma.abonoNoReportado.findUnique({ where: { id_abono_nr: id }, select: { estado: true } })
     if (!r) return res.status(404).json({ error: 'No encontrado' })
     if (r.estado !== 'por_aclarar') return res.status(400).json({ error: 'Ya estaba resuelto' })
-    const act = await prisma.abonoNoReportado.update({
-      where: { id_abono_nr: id },
-      data: { estado: decision, nota_resolucion: nota.trim(), id_resolvio: req.usuario.id, fecha_resolucion: new Date() },
-      include: INCLUDE,
-    })
-    res.json({ mensaje: decision === 'confirmado' ? 'Faltante confirmado' : 'Aclarado', abono: conFlag(act) })
+    let aplicado = null
+    await prisma.$transaction(async tx => {
+      await tx.abonoNoReportado.update({
+        where: { id_abono_nr: id },
+        data: { estado: decision, nota_resolucion: nota.trim(), id_resolvio: req.usuario.id, fecha_resolucion: new Date() },
+      })
+      // Confirmado: se carga al préstamo del cobrador (el saldo del cliente ya se había bajado)
+      if (decision === 'confirmado') aplicado = await aplicarFaltanteNR(tx, id, req.usuario.id)
+    }, OPC_TX)
+    const act = await prisma.abonoNoReportado.findUnique({ where: { id_abono_nr: id }, include: INCLUDE })
+    let mensaje = decision === 'confirmado' ? 'Faltante confirmado' : 'Aclarado'
+    if (aplicado?.cargo > 0) mensaje += ` — $${aplicado.cargo.toLocaleString('es-MX')} cargados al préstamo del cobrador`
+    res.json({ mensaje, abono: conFlag(act) })
   } catch (error) {
     res.status(500).json({ error: 'Error al resolver', detalle: error.message })
   }

@@ -455,6 +455,7 @@ enum TipoPago {
   enganche_inicial
   descuento
   abono_no_reportado // abono que el cliente pagó y el cobrador no registró ni entregó (Supervisión)
+  ajuste_faltante    // baja el saldo a lo que marca la tarjeta: faltante confirmado que se le cobra al cobrador
 }
 enum OrigenPago {
   domicilio
@@ -847,6 +848,14 @@ model AuditoriaCuenta {
   origen            OrigenAuditoria @default(tarjetero)
   id_lote           String?  // una supervisión de tarjetero completo (mismo valor para todas sus cuentas)
   supervision_cerrada Boolean @default(false) // el admin terminó la supervisión: el supervisor ya no ve repaso/anomalías
+
+  // Faltante confirmado cobrado al cobrador (utils/faltantes.js)
+  faltante_aplicado       Boolean   @default(false)
+  fecha_faltante_aplicado DateTime?
+  monto_ajuste_saldo      Decimal?  @db.Decimal(10, 2) // lo que se bajó al saldo del cliente
+  monto_cargo_cobrador    Decimal?  @db.Decimal(10, 2) // lo que se cargó al préstamo del cobrador
+  id_pago_ajuste          Int?
+  id_movimiento_prestamo  Int?
   motivos_seleccion String[] @default([])
   estado            EstadoAuditoria @default(por_visitar)
   fecha_asignacion  DateTime @default(now())
@@ -964,6 +973,7 @@ model AbonoNoReportado {
   nota_resolucion  String?
   id_resolvio      Int?
   fecha_resolucion DateTime?
+  id_movimiento_prestamo Int? // cargo al préstamo del cobrador al confirmarse
   created_at       DateTime @default(now())
 
   cuenta    Cuenta           @relation(fields: [id_cuenta], references: [id_cuenta])

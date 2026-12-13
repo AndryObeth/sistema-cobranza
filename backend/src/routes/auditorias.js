@@ -16,6 +16,7 @@ const { PrismaClient } = require('@prisma/client')
 const auth = require('../middlewares/auth')
 const crypto = require('crypto')
 const prisma = new PrismaClient()
+const { aplicarFaltanteArqueo, aplicarFaltanteNR, OPC_TX, fmt: fmtF$ } = require('../utils/faltantes')
 
 const puedeAuditar = rol => ['administrador', 'supervisor_cobranza'].includes(rol)
 const esAdmin      = rol => rol === 'administrador'
@@ -57,7 +58,7 @@ async function ultimoCobradorPorCuenta(ids) {
   if (ids.length === 0) return {}
   const pagos = await prisma.pago.findMany({
     // Sin los abonos que cobró un supervisor en un arqueo: no lo hacen "dueño" de la cuenta.
-    where: { id_cuenta: { in: ids }, tipo_pago: { notIn: ['descuento', 'enganche_inicial'] }, id_auditoria: null },
+    where: { id_cuenta: { in: ids }, tipo_pago: { notIn: ['descuento', 'enganche_inicial', 'ajuste_faltante'] }, id_auditoria: null },
     distinct: ['id_cuenta'],
     orderBy: [{ id_cuenta: 'asc' }, { fecha_pago: 'desc' }],
     select: { id_cuenta: true, id_cobrador: true },
@@ -501,7 +502,7 @@ router.put('/:id/registrar', auth, async (req, res) => {
     const [posteriores, ultimoPago] = await Promise.all([
       prisma.pago.findMany({ where: { id_cuenta: a.id_cuenta, created_at: { gt: t } }, select: { saldo_anterior: true, saldo_nuevo: true, monto_pago: true } }),
       prisma.pago.findFirst({
-        where: { id_cuenta: a.id_cuenta, created_at: { lte: t }, tipo_pago: { not: 'descuento' } },
+        where: { id_cuenta: a.id_cuenta, created_at: { lte: t }, tipo_pago: { notIn: ['descuento', 'ajuste_faltante'] } },
         orderBy: { fecha_pago: 'desc' },
         select: { fecha_pago: true, monto_pago: true },
       }),
@@ -558,14 +559,70 @@ router.put('/:id/resolver', auth, async (req, res) => {
     const a = await prisma.auditoriaCuenta.findUnique({ where: { id_auditoria }, select: { estado: true } })
     if (!a) return res.status(404).json({ error: 'Auditoría no encontrada' })
     if (a.estado !== 'anomalia') return res.status(400).json({ error: 'Esta auditoría no tiene una anomalía pendiente' })
-    const actualizada = await prisma.auditoriaCuenta.update({
-      where: { id_auditoria },
-      data: { estado: decision, nota_resolucion: nota.trim(), id_resolvio: req.usuario.id, fecha_resolucion: new Date() },
-      omit: OMITIR_LISTA,
-    })
-    res.json({ mensaje: decision === 'confirmada' ? 'Faltante confirmado' : 'Anomalía aclarada', auditoria: actualizada })
+    let aplicado = null
+    const actualizada = await prisma.$transaction(async tx => {
+      await tx.auditoriaCuenta.update({
+        where: { id_auditoria },
+        data: { estado: decision, nota_resolucion: nota.trim(), id_resolvio: req.usuario.id, fecha_resolucion: new Date() },
+      })
+      // Confirmado: el saldo del cliente queda igual a su tarjeta y se carga al cobrador
+      if (decision === 'confirmada') aplicado = await aplicarFaltanteArqueo(tx, id_auditoria, req.usuario.id)
+      return tx.auditoriaCuenta.findUnique({ where: { id_auditoria }, omit: OMITIR_LISTA })
+    }, OPC_TX)
+    let mensaje = decision === 'confirmada' ? 'Faltante confirmado' : 'Anomalía aclarada'
+    if (aplicado?.cargo > 0) mensaje += ` — saldo del cliente ajustado ${fmtF$(aplicado.ajuste)}; ${fmtF$(aplicado.cargo)} cargados al préstamo del cobrador`
+    res.json({ mensaje, auditoria: actualizada })
   } catch (error) {
     res.status(500).json({ error: 'Error al resolver', detalle: error.message })
+  }
+})
+
+// GET /api/auditorias/faltantes/sin-aplicar — confirmados que todavía no se
+// cobraron al cobrador (confirmados antes de existir esta función). Solo admin.
+router.get('/faltantes/sin-aplicar', auth, async (req, res) => {
+  try {
+    if (!esAdmin(req.usuario.rol)) return res.json({ arqueos: 0, no_reportados: 0, monto: 0 })
+    const [arq, nr] = await Promise.all([
+      prisma.auditoriaCuenta.findMany({ where: { estado: 'confirmada', faltante_aplicado: false, diferencia: { gt: 0 } }, select: { diferencia: true } }),
+      prisma.abonoNoReportado.findMany({ where: { estado: 'confirmado', id_movimiento_prestamo: null }, select: { monto: true, monto_en_arqueo: true } }),
+    ])
+    const nrCon = nr.filter(r => parseFloat(r.monto) - parseFloat(r.monto_en_arqueo || 0) > 0)
+    const monto = arq.reduce((s, a) => s + parseFloat(a.diferencia), 0) + nrCon.reduce((s, r) => s + parseFloat(r.monto) - parseFloat(r.monto_en_arqueo || 0), 0)
+    res.json({ arqueos: arq.length, no_reportados: nrCon.length, monto: parseFloat(monto.toFixed(2)) })
+  } catch (error) {
+    res.status(500).json({ error: 'Error al revisar faltantes', detalle: error.message })
+  }
+})
+
+// POST /api/auditorias/faltantes/aplicar — aplica todos los confirmados
+// pendientes (del más antiguo al más reciente). Solo admin.
+router.post('/faltantes/aplicar', auth, async (req, res) => {
+  try {
+    if (!esAdmin(req.usuario.rol)) return res.status(403).json({ error: 'Solo el administrador' })
+    const [arq, nr] = await Promise.all([
+      prisma.auditoriaCuenta.findMany({ where: { estado: 'confirmada', faltante_aplicado: false, diferencia: { gt: 0 } }, orderBy: { fecha_auditoria: 'asc' }, select: { id_auditoria: true } }),
+      prisma.abonoNoReportado.findMany({ where: { estado: 'confirmado', id_movimiento_prestamo: null }, select: { id_abono_nr: true } }),
+    ])
+    let cargo = 0, ajuste = 0, n = 0
+    const errores = []
+    for (const a of arq) {
+      try {
+        const r = await prisma.$transaction(tx => aplicarFaltanteArqueo(tx, a.id_auditoria, req.usuario.id), OPC_TX)
+        if (r) { cargo += r.cargo; ajuste += r.ajuste; n++ }
+      } catch (e) { errores.push(`arqueo ${a.id_auditoria}: ${e.message}`) }
+    }
+    for (const x of nr) {
+      try {
+        const r = await prisma.$transaction(tx => aplicarFaltanteNR(tx, x.id_abono_nr, req.usuario.id), OPC_TX)
+        if (r?.cargo > 0) { cargo += r.cargo; n++ }
+      } catch (e) { errores.push(`no reportado ${x.id_abono_nr}: ${e.message}`) }
+    }
+    res.json({
+      mensaje: `${n} faltante(s) aplicados: ${fmtF$(ajuste)} ajustados a saldos de clientes y ${fmtF$(cargo)} cargados a préstamos de cobradores`,
+      errores,
+    })
+  } catch (error) {
+    res.status(500).json({ error: 'Error al aplicar faltantes', detalle: error.message })
   }
 })
 

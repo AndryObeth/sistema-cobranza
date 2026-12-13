@@ -134,7 +134,7 @@ router.get('/por-fecha', auth, async (req, res) => {
 
     // Ajustes administrativos (fusión/anexo de cuentas, enganche inicial al
     // vender) no son cobranza real — no deben aparecer en cobros por fecha.
-    const where = { fecha_pago: { gte: inicio, lte: fin }, tipo_pago: { notIn: ['pago_extra', 'enganche_inicial', 'descuento', 'abono_no_reportado'] } }
+    const where = { fecha_pago: { gte: inicio, lte: fin }, tipo_pago: { notIn: ['pago_extra', 'enganche_inicial', 'descuento', 'abono_no_reportado', 'ajuste_faltante'] } }
     if (req.usuario.rol === 'cobrador') where.id_cobrador = req.usuario.id
 
     const pagos = await prisma.pago.findMany({
@@ -213,7 +213,7 @@ router.get('/comentarios', auth, async (req, res) => {
     // del cobrador en campo, solo generan ruido en este panel.
     const filtroConComentario = {
       NOT: [{ observaciones: null }, { observaciones: '' }],
-      tipo_pago: { notIn: ['enganche_inicial', 'pago_extra', 'descuento', 'abono_no_reportado'] }
+      tipo_pago: { notIn: ['enganche_inicial', 'pago_extra', 'descuento', 'abono_no_reportado', 'ajuste_faltante'] }
     }
 
     const [no_leidos, comentarios] = await Promise.all([
@@ -314,6 +314,7 @@ router.post('/', auth, async (req, res) => {
   try {
     const { id_cuenta, monto_pago, tipo_pago, origen_pago, observaciones, fecha_pago, idempotency_key, metodo_pago, comprobante_base64, id_cobrador: id_cobrador_body, id_auditoria: id_auditoria_body } = req.body
     const metodo = metodo_pago === 'deposito' ? 'deposito' : 'efectivo'
+    if (tipo_pago === 'ajuste_faltante') return res.status(400).json({ error: 'Los ajustes por faltante se aplican desde Supervisión' })
     if (tipo_pago === 'abono_no_reportado') return res.status(400).json({ error: 'Los abonos no reportados se registran desde Supervisión' })
     const esAdmin = ['administrador', 'supervisor_cobranza'].includes(req.usuario.rol)
     // Abono cobrado durante un arqueo de Supervisión: siempre con fecha de hoy y
