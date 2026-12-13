@@ -3,7 +3,8 @@ import Layout from '../../components/Layout.jsx'
 import api from '../../api.js'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { comprimirImagen } from '../../utils/imagen.js'
-import { encolarArqueo, encolarPago } from '../../utils/offlineQueue.js'
+import { encolarArqueo, encolarPago, encolarUbicacionNombrada } from '../../utils/offlineQueue.js'
+import { encodePlusCode } from '../../utils/plusCode.js'
 import { generarTicket, compartirTicket } from '../../utils/ticket.js'
 import { imprimirReporteFaltantes } from '../../utils/reporteFaltantes.js'
 
@@ -140,6 +141,14 @@ export default function Supervision() {
   }, [cargar])
 
   const notificarCambio = () => window.dispatchEvent(new Event('auditorias-actualizadas'))
+
+  // Ubicación de domicilio agregada desde un arqueo: reflejarla en las listas
+  const alGuardarUbicacion = (id_cliente, u) => {
+    const poner = lista => lista.map(a => a.cliente?.id_cliente !== id_cliente ? a : {
+      ...a, cliente: { ...a.cliente, latitud: u.latitud, longitud: u.longitud, plus_code: u.plus_code, ubicaciones: [u] },
+    })
+    setPorVisitar(poner); setHistorial(poner); setAnomalias(poner)
+  }
 
   const alRegistrar = (id_auditoria, offline) => {
     setPorVisitar(prev => prev.filter(a => a.id_auditoria !== id_auditoria))
@@ -367,7 +376,7 @@ export default function Supervision() {
 
       {arqueoAbierto && (
         <ModalArqueo a={arqueoAbierto} esAdmin={esAdmin} onClose={() => setArqueoAbierto(null)}
-          onRegistrado={alRegistrar}
+          onRegistrado={alRegistrar} onUbicacion={alGuardarUbicacion}
           onCancelado={id => { setArqueoAbierto(null); setPorVisitar(prev => prev.filter(x => x.id_auditoria !== id)); notificarCambio() }} />
       )}
       {detalleAbierto && (
@@ -700,6 +709,96 @@ function ModalDetalleNR({ r, esAdmin, onClose, onCambio }) {
   )
 }
 
+// El cliente no tiene domicilio con coordenadas: el supervisor, parado en la
+// casa, guarda la ubicación del GPS como "Domicilio" principal (también sin señal).
+function AgregarDomicilio({ cl, onGuardado }) {
+  const [abierto, setAbierto] = useState(false)
+  const [gps, setGps] = useState(null) // { lat, lng, precision }
+  const [buscando, setBuscando] = useState(false)
+  const [descripcion, setDescripcion] = useState('')
+  const [guardando, setGuardando] = useState(false)
+  const [error, setError] = useState('')
+  const [listo, setListo] = useState('')
+  const clave = useRef(null)
+
+  if (!cl?.id_cliente) return null
+  if (listo) return <div className="bg-green-50 border border-green-300 rounded-xl p-3 text-sm text-green-800">{listo}</div>
+
+  const tomarGPS = () => {
+    setError('')
+    if (!navigator.geolocation) { setError('Este celular no tiene GPS disponible'); return }
+    setBuscando(true)
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => { setGps({ lat: coords.latitude, lng: coords.longitude, precision: Math.round(coords.accuracy) }); setBuscando(false) },
+      () => { setError('No se pudo obtener la ubicación. Activa el GPS y da permiso de ubicación.'); setBuscando(false) },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    )
+  }
+
+  const guardar = async () => {
+    if (!gps) return
+    setGuardando(true); setError('')
+    if (!clave.current) clave.current = crypto.randomUUID()
+    const plus_code = encodePlusCode(gps.lat, gps.lng)
+    const payload = {
+      etiqueta: 'Domicilio', es_principal: true,
+      descripcion: descripcion.trim() || 'Capturada en supervisión',
+      latitud: gps.lat, longitud: gps.lng, plus_code, idempotency_key: clave.current,
+    }
+    const local = { latitud: gps.lat, longitud: gps.lng, plus_code }
+    const sinSenal = () => {
+      encolarUbicacionNombrada({ idCliente: cl.id_cliente, editando: null, payload })
+      onGuardado?.(cl.id_cliente, local)
+      setListo('📴 Ubicación guardada sin conexión — se enviará cuando haya señal')
+    }
+    try {
+      if (!navigator.onLine) sinSenal()
+      else {
+        await api.post(`/clientes/${cl.id_cliente}/ubicaciones`, payload, { timeout: 15000 })
+        onGuardado?.(cl.id_cliente, local)
+        setListo('✅ Ubicación del domicilio guardada')
+      }
+    } catch (err) {
+      if (err.response) setError(err.response.data?.error || 'No se pudo guardar la ubicación')
+      else sinSenal()
+    } finally { setGuardando(false) }
+  }
+
+  if (!abierto) {
+    return (
+      <button onClick={() => { setAbierto(true); tomarGPS() }}
+        className="w-full py-2.5 bg-orange-50 border border-orange-300 text-orange-800 hover:bg-orange-100 rounded-xl text-sm font-medium">
+        📍 Este cliente no tiene ubicación — agregar domicilio
+      </button>
+    )
+  }
+  return (
+    <div className="bg-orange-50 border border-orange-300 rounded-xl p-3 text-sm space-y-2">
+      <p className="font-semibold text-orange-800">📍 Ubicación del domicilio</p>
+      <p className="text-xs text-orange-700">Tómala parado afuera de la casa del cliente.</p>
+      {buscando && <p className="text-xs text-gray-600">Buscando señal GPS…</p>}
+      {gps && (
+        <div className="text-xs text-gray-700 space-y-0.5">
+          <p>{gps.lat.toFixed(6)}, {gps.lng.toFixed(6)} · precisión ~{gps.precision} m
+            {gps.precision > 50 && <span className="text-amber-700"> (baja, intenta de nuevo al aire libre)</span>}</p>
+          <a href={`https://maps.google.com/?q=${gps.lat},${gps.lng}`} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">Ver en Maps</a>
+        </div>
+      )}
+      <textarea value={descripcion} onChange={e => setDescripcion(e.target.value)} rows={2}
+        placeholder={cl.direccion ? 'Referencias (opcional): color de la casa, entre calles…' : 'Dirección y referencias (calle, número, color de la casa…)'}
+        className="w-full border rounded-lg px-3 py-2 text-sm" />
+      {error && <p className="text-xs text-red-600">{error}</p>}
+      <div className="flex gap-2">
+        <button onClick={tomarGPS} disabled={buscando || guardando}
+          className="flex-1 py-2 bg-white border border-orange-300 rounded-lg text-xs font-medium disabled:opacity-50">🔄 Volver a tomar</button>
+        <button onClick={guardar} disabled={!gps || buscando || guardando}
+          className="flex-1 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg text-xs font-medium disabled:opacity-50">
+          {guardando ? 'Guardando…' : 'Guardar ubicación'}</button>
+      </div>
+    </div>
+  )
+}
+
 function TarjetaAuditoria({ a, esAdmin, onClick }) {
   const cl = a.cliente
   const dif = a.diferencia != null ? parseFloat(a.diferencia) : null
@@ -720,6 +819,7 @@ function TarjetaAuditoria({ a, esAdmin, onClick }) {
         {[cl?.colonia, cl?.municipio].filter(Boolean).join(', ') || cl?.direccion || 'Sin dirección'}
       </p>
       <p className="text-xs text-gray-500">Cobrador: <strong>{a.cobrador?.nombre}</strong></p>
+      {a.estado === 'por_visitar' && !coordsCliente(cl) && <p className="text-[11px] text-orange-600 font-medium">📍 Sin ubicación registrada — agrégala al visitarlo</p>}
       {esAdmin && <p className="text-xs text-gray-400">Auditor: {a.supervisor?.nombre}</p>}
       {a.estado === 'por_visitar' ? (
         a.motivos_seleccion?.length > 0 && (
@@ -906,7 +1006,7 @@ function ModalBuscar({ onClose, onListo }) {
   )
 }
 
-function ModalArqueo({ a, esAdmin, onClose, onRegistrado, onCancelado }) {
+function ModalArqueo({ a, esAdmin, onClose, onRegistrado, onCancelado, onUbicacion }) {
   const cl = a.cliente
   const [resultado, setResultado] = useState('revisada')
   const [saldoTarjeta, setSaldoTarjeta] = useState('')
@@ -999,6 +1099,7 @@ function ModalArqueo({ a, esAdmin, onClose, onRegistrado, onCancelado }) {
         {respuesta._offline
           ? <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-sm text-amber-800">📴 Arqueo guardado sin conexión — la comparación se hará cuando se envíe.</div>
           : <ResultadoComparacion a={respuesta} />}
+        {!coordsCliente(cl) && <AgregarDomicilio cl={cl} onGuardado={onUbicacion} />}
         {respuesta.estado !== 'no_realizada' && (
           <AbonoSupervision a={a} saldo={respuesta._offline ? (resultado === 'revisada' && saldoTarjeta !== '' ? parseFloat(saldoTarjeta) : null) : respuesta.saldo_sistema} />
         )}
@@ -1021,6 +1122,8 @@ function ModalArqueo({ a, esAdmin, onClose, onRegistrado, onCancelado }) {
         {cl?.telefono && <p><strong>Teléfono:</strong> <a href={`tel:${cl.telefono}`} className="text-blue-600">{cl.telefono}</a></p>}
         {a.motivos_seleccion?.length > 0 && <p className="text-xs text-amber-700">⚠ Poner atención: {a.motivos_seleccion.join(' · ')}</p>}
       </div>
+
+      {!coordsCliente(cl) && <AgregarDomicilio cl={cl} onGuardado={onUbicacion} />}
 
       {a._repaso && (
         <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-800 space-y-1">
