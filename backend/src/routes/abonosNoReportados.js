@@ -60,7 +60,14 @@ router.get('/', auth, async (req, res) => {
   try {
     if (!puedeAuditar(req.usuario.rol)) return res.status(403).json({ error: 'No autorizado' })
     const where = {}
-    if (!esAdmin(req.usuario.rol)) where.id_registro = req.usuario.id
+    if (!esAdmin(req.usuario.rol)) {
+      where.id_registro = req.usuario.id
+      // Los de una supervisión ya cerrada solo los sigue viendo el admin
+      const cerrados = await prisma.auditoriaCuenta.findMany({
+        where: { supervision_cerrada: true, id_lote: { not: null } }, distinct: ['id_lote'], select: { id_lote: true },
+      })
+      if (cerrados.length) where.OR = [{ id_lote: null }, { id_lote: { notIn: cerrados.map(c => c.id_lote) } }]
+    }
     if (req.query.id_cobrador) where.id_cobrador = parseInt(req.query.id_cobrador)
     const lista = await prisma.abonoNoReportado.findMany({
       where, include: INCLUDE, orderBy: { created_at: 'desc' }, take: 500,

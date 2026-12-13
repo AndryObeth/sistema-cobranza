@@ -281,6 +281,7 @@ router.put('/revisiones/:id_lote/cerrar', auth, async (req, res) => {
       where: { id_lote: req.params.id_lote, estado: 'por_visitar' },
       data: { estado: 'cancelada' },
     })
+    await prisma.auditoriaCuenta.updateMany({ where: { id_lote: req.params.id_lote }, data: { supervision_cerrada: true } })
     res.json({ mensaje: `Supervisión cerrada — ${r.count} cuenta(s) sin visitar quedaron canceladas` })
   } catch (error) {
     res.status(500).json({ error: 'Error al cerrar la supervisión', detalle: error.message })
@@ -375,7 +376,11 @@ router.get('/', auth, async (req, res) => {
     if (vista === 'por_visitar') where.estado = 'por_visitar'
     else if (vista === 'anomalias') where.estado = 'anomalia'
     else where.estado = { notIn: ['por_visitar', 'cancelada'] }
-    if (!esAdmin(req.usuario.rol)) where.id_supervisor = req.usuario.id
+    if (!esAdmin(req.usuario.rol)) {
+      where.id_supervisor = req.usuario.id
+      // Supervisión ya cerrada: el supervisor deja de ver anomalías y repaso (el admin sí, hasta resolver)
+      if (vista !== 'historial') where.supervision_cerrada = false
+    }
     if (req.query.id_cobrador) where.id_cobrador = parseInt(req.query.id_cobrador)
 
     const auditorias = await prisma.auditoriaCuenta.findMany({
@@ -440,6 +445,9 @@ router.put('/:id/registrar', auth, async (req, res) => {
     // Repaso: una cuenta que quedó 'no localizada' se puede volver a capturar
     // (el supervisor regresó y sí encontró al cliente). La primera visita
     // queda anotada en el comentario.
+    if (repaso === true && a.supervision_cerrada && a.idempotency_key !== idempotency_key) {
+      return res.status(409).json({ error: 'Esa supervisión ya se cerró; ya no se puede hacer repaso' })
+    }
     const esRepaso = repaso === true && a.estado === 'no_realizada'
     if (a.estado !== 'por_visitar' && !(esRepaso && a.idempotency_key !== idempotency_key)) {
       if (idempotency_key && a.idempotency_key === idempotency_key) {

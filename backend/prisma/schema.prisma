@@ -846,6 +846,7 @@ model AuditoriaCuenta {
   id_supervisor     Int      // quien generó/realiza el arqueo
   origen            OrigenAuditoria @default(tarjetero)
   id_lote           String?  // una supervisión de tarjetero completo (mismo valor para todas sus cuentas)
+  supervision_cerrada Boolean @default(false) // el admin terminó la supervisión: el supervisor ya no ve repaso/anomalías
   motivos_seleccion String[] @default([])
   estado            EstadoAuditoria @default(por_visitar)
   fecha_asignacion  DateTime @default(now())

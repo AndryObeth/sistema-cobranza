@@ -164,7 +164,7 @@ export default function Supervision() {
     return sinAcentos(`${a.cliente?.nombre} ${a.cliente?.colonia}`).includes(q)
   }
   // Repaso: las que quedaron 'no localizadas' se pueden volver a capturar
-  const noLocalizadas = filtrar(historial).filter(a => a.estado === 'no_realizada')
+  const noLocalizadas = filtrar(historial).filter(a => a.estado === 'no_realizada' && !a.supervision_cerrada)
   const enRepaso = filtroDia === 'repaso'
   const repasoFiltrado = noLocalizadas.filter(a => !q || coincide(a)).sort(ordenTarjetero)
   const pvFiltrado = pvCobrador
@@ -326,7 +326,7 @@ export default function Supervision() {
         const lista = tab === 'por_visitar' ? (enRepaso ? repasoFiltrado : pvFiltrado) : tab === 'anomalias' ? anFiltrado : hiFiltrado
         // En Anomalías el resumen también cuenta las ya confirmadas (al confirmar
         // una anomalía sale de esta lista, pero su faltante sigue contando).
-        const listaResumen = tab === 'anomalias' ? [...anFiltrado, ...filtrar(historial).filter(a => a.estado === 'confirmada')] : lista
+        const listaResumen = tab === 'anomalias' ? [...anFiltrado, ...filtrar(historial).filter(a => a.estado === 'confirmada' && (esAdmin || !a.supervision_cerrada))] : lista
         const resumen = tab !== 'por_visitar' && (
           <ResumenFaltante lista={listaResumen} noReportados={filtrar(noReportados)} onError={mostrarAviso}
             titulo={cobradores.find(c => String(c.id_usuario) === filtroCobrador)?.nombre || ''} />
@@ -1367,7 +1367,7 @@ function ModalDetalle({ id, esAdmin, onClose, onResuelto, onRepaso }) {
         </div>
       )}
 
-      {a.estado === 'no_realizada' && (
+      {a.estado === 'no_realizada' && !a.supervision_cerrada && (
         <button onClick={() => onRepaso(a)}
           className="w-full py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-sm font-medium">
           🔁 Lo encontré en el repaso — capturar tarjeta
