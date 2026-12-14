@@ -389,7 +389,7 @@ router.get('/', auth, async (req, res) => {
       include: INCLUDE_LISTA,
       omit: OMITIR_LISTA,
       orderBy: vista === 'por_visitar' ? { fecha_asignacion: 'asc' } : { fecha_auditoria: 'desc' },
-      take: vista === 'historial' ? 300 : undefined,
+      take: vista === 'historial' ? 1500 : undefined,
     })
     res.json(auditorias)
   } catch (error) {
