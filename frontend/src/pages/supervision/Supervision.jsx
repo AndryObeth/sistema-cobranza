@@ -210,6 +210,15 @@ export default function Supervision() {
     } catch (err) { mostrarAviso(err.response?.data?.error || 'No se pudo cerrar (revisa tu conexión)') }
   }
   const ordenar = lista => ordenLista === 'cuenta' ? [...lista].sort(ordenCuenta) : lista
+  // Inicio y estado de cada supervisión, para dividir las listas por semana
+  const infoLotes = { _admin: esAdmin }
+  for (const a of [...porVisitar, ...anomalias, ...historial]) {
+    if (!a.id_lote) continue
+    const l = infoLotes[a.id_lote] ??= { ini: null, cerrada: false }
+    const f = a.fecha_asignacion ? new Date(a.fecha_asignacion) : null
+    if (f && (!l.ini || f < l.ini)) l.ini = f
+    if (a.supervision_cerrada) l.cerrada = true
+  }
   const anFiltrado = ordenar(filtrar(anomalias))
   const hiFiltrado = ordenar(filtrar(historial))
   const nrFiltrado = ordenLista === 'cuenta' ? [...filtrar(noReportados)].sort(ordenCuenta) : filtrar(noReportados)
@@ -343,9 +352,8 @@ export default function Supervision() {
           {nrFiltrado.length === 0 ? (
             <div className="bg-white rounded-2xl shadow p-12 text-center text-gray-400">No hay abonos no reportados registrados</div>
           ) : (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {nrFiltrado.map(r => <TarjetaNoReportado key={r.id_abono_nr} r={r} esAdmin={esAdmin} onClick={() => setDetalleNR(r)} />)}
-            </div>
+            <PorSupervision items={nrFiltrado} infoLotes={infoLotes} fechaDe={r => r.created_at} stats={statsNR} sueltos="Sin supervisión"
+              renderItem={r => <TarjetaNoReportado key={r.id_abono_nr} r={r} esAdmin={esAdmin} onClick={() => setDetalleNR(r)} />} />
           )}
         </>
       ) : tab === 'cobradores' ? (
@@ -387,8 +395,9 @@ export default function Supervision() {
             </div>
           )}
           {resumen}
-          {tab === 'historial' ? (
-            <HistorialPorSupervision lista={lista} esAdmin={esAdmin} onAbrir={a => setDetalleAbierto(a.id_auditoria)} />
+          {tab === 'historial' || tab === 'anomalias' ? (
+            <PorSupervision key={tab} items={lista} infoLotes={infoLotes} fechaDe={a => a.fecha_auditoria} stats={statsArqueos}
+              renderItem={a => <TarjetaAuditoria key={a.id_auditoria} a={a} esAdmin={esAdmin} onClick={() => setDetalleAbierto(a.id_auditoria)} />} />
           ) : (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {lista.map(a => (
@@ -859,55 +868,48 @@ function AgregarDomicilio({ cl, onGuardado }) {
   )
 }
 
-// Historial dividido por supervisión (id_lote), la más reciente primero y
-// abierta; las anteriores contraídas. Los arqueos sueltos (cuenta agregada a
-// mano, sin lote) van juntos por cobrador.
-function HistorialPorSupervision({ lista, esAdmin, onAbrir }) {
+// Lista dividida por supervisión (id_lote), la más reciente primero y
+// abierta; las anteriores contraídas. Lo que no pertenece a una supervisión
+// (cuenta agregada a mano, abono no reportado sin supervisión activa) va
+// aparte por cobrador. Se usa en Anomalías, No reportados e Historial.
+function PorSupervision({ items, infoLotes, fechaDe, stats, renderItem, sueltos = 'Arqueos sueltos' }) {
   const grupos = {}
-  for (const a of lista) {
-    const k = a.id_lote || `manual-${a.id_cobrador}`
-    const g = grupos[k] ??= { k, manual: !a.id_lote, cobrador: a.cobrador?.nombre || '—', supervisor: a.supervisor?.nombre, items: [], ini: null, ult: null, cerrada: false }
-    g.items.push(a)
-    const fa = a.fecha_asignacion ? new Date(a.fecha_asignacion) : null
-    const fv = a.fecha_auditoria ? new Date(a.fecha_auditoria) : null
-    if (fa && (!g.ini || fa < g.ini)) g.ini = fa
-    if (fv && (!g.ult || fv > g.ult)) g.ult = fv
-    if (a.supervision_cerrada) g.cerrada = true
+  for (const it of items) {
+    const k = it.id_lote || `manual-${it.id_cobrador}`
+    const g = grupos[k] ??= { k, manual: !it.id_lote, cobrador: it.cobrador?.nombre || '—', supervisor: it.supervisor?.nombre, items: [], ini: infoLotes[it.id_lote]?.ini || null, ult: null }
+    g.items.push(it)
+    const f = fechaDe(it) ? new Date(fechaDe(it)) : null
+    if (f && (!g.ult || f > g.ult)) g.ult = f
+    if (f && g.manual && (!g.ini || f < g.ini)) g.ini = f
   }
-  const orden = Object.values(grupos).sort((x, y) => (y.ult || y.ini || 0) - (x.ult || x.ini || 0))
+  const orden = Object.values(grupos).sort((x, y) => (x.manual - y.manual) || ((y.ini || y.ult || 0) - (x.ini || x.ult || 0)))
   const [abiertos, setAbiertos] = useState(() => new Set(orden.slice(0, 1).map(g => g.k)))
   const alternar = k => setAbiertos(prev => { const s = new Set(prev); s.has(k) ? s.delete(k) : s.add(k); return s })
   const fCorta = d => d ? d.toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'short' }) : '—'
+  // Con un solo grupo no hace falta dividir
+  if (orden.length === 1 && !orden[0].manual) orden[0].unico = true
 
   return (
     <div className="space-y-3">
       {orden.map((g, i) => {
-        const n = e => g.items.filter(a => e.includes(a.estado)).length
-        const faltante = g.items.filter(a => ['anomalia', 'confirmada'].includes(a.estado) && parseFloat(a.diferencia) > 0).reduce((t, a) => t + parseFloat(a.diferencia), 0)
-        const abierto = abiertos.has(g.k)
+        const abierto = abiertos.has(g.k) || g.unico
+        const cerrada = !g.manual && infoLotes[g.k]?.cerrada
         return (
-          <div key={g.k} className={`rounded-2xl border ${i === 0 ? 'border-indigo-300 bg-indigo-50/40' : 'border-gray-200 bg-gray-50'}`}>
-            <button type="button" onClick={() => alternar(g.k)} className="w-full text-left px-4 py-3 flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="font-semibold text-gray-800">
-                  {abierto ? '▾' : '▸'} {g.manual ? 'Arqueos sueltos' : 'Supervisión'} · {g.cobrador}
-                  {i === 0 && <span className="ml-2 px-2 py-0.5 rounded-full text-[11px] bg-indigo-600 text-white align-middle">Más reciente</span>}
-                  {!g.manual && <span className={`ml-2 px-2 py-0.5 rounded-full text-[11px] align-middle ${g.cerrada ? 'bg-gray-200 text-gray-600' : 'bg-green-100 text-green-700'}`}>{g.cerrada ? '🔒 Cerrada' : 'En curso'}</span>}
-                </p>
-                <p className="text-xs text-gray-500">
-                  {fCorta(g.ini)} – {fCorta(g.ult)} · {g.items.length} arqueo(s){esAdmin && g.supervisor ? ` · ${g.supervisor}` : ''}
-                </p>
-                <p className="text-xs mt-0.5 flex flex-wrap gap-x-3">
-                  <span className="text-green-700">✓ {n(['sin_anomalia', 'aclarada'])} cuadran</span>
-                  {n(['anomalia', 'confirmada']) > 0 && <span className="text-red-600">⚠ {n(['anomalia', 'confirmada'])} anomalías</span>}
-                  {n(['no_realizada']) > 0 && <span className="text-amber-700">{n(['no_realizada'])} no localizadas</span>}
-                  {faltante > 0 && <span className="text-red-700 font-semibold">💰 {fmt(faltante)}</span>}
-                </p>
-              </div>
+          <div key={g.k} className={`rounded-2xl border ${i === 0 && !g.manual ? 'border-indigo-300 bg-indigo-50/40' : 'border-gray-200 bg-gray-50'}`}>
+            <button type="button" onClick={() => alternar(g.k)} className="w-full text-left px-4 py-3">
+              <p className="font-semibold text-gray-800">
+                {abierto ? '▾' : '▸'} {g.manual ? sueltos : 'Supervisión'} · {g.cobrador}
+                {i === 0 && !g.manual && <span className="ml-2 px-2 py-0.5 rounded-full text-[11px] bg-indigo-600 text-white align-middle">Más reciente</span>}
+                {!g.manual && <span className={`ml-2 px-2 py-0.5 rounded-full text-[11px] align-middle ${cerrada ? 'bg-gray-200 text-gray-600' : 'bg-green-100 text-green-700'}`}>{cerrada ? '🔒 Cerrada' : 'En curso'}</span>}
+              </p>
+              <p className="text-xs text-gray-500">
+                {fCorta(g.ini)} – {fCorta(g.ult)} · {g.items.length} registro(s){g.supervisor && infoLotes._admin ? ` · ${g.supervisor}` : ''}
+              </p>
+              <p className="text-xs mt-0.5 flex flex-wrap gap-x-3">{stats(g.items)}</p>
             </button>
             {abierto && (
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 px-3 pb-3">
-                {g.items.map(a => <TarjetaAuditoria key={a.id_auditoria} a={a} esAdmin={esAdmin} onClick={() => onAbrir(a)} />)}
+                {g.items.map(renderItem)}
               </div>
             )}
           </div>
@@ -915,6 +917,29 @@ function HistorialPorSupervision({ lista, esAdmin, onAbrir }) {
       })}
     </div>
   )
+}
+
+const statsArqueos = items => {
+  const n = e => items.filter(a => e.includes(a.estado)).length
+  const faltante = items.filter(a => ['anomalia', 'confirmada'].includes(a.estado) && parseFloat(a.diferencia) > 0).reduce((s, a) => s + parseFloat(a.diferencia), 0)
+  return <>
+    {n(['sin_anomalia', 'aclarada']) > 0 && <span className="text-green-700">✓ {n(['sin_anomalia', 'aclarada'])} cuadran</span>}
+    {n(['anomalia']) > 0 && <span className="text-red-600">⚠ {n(['anomalia'])} por aclarar</span>}
+    {n(['confirmada']) > 0 && <span className="text-red-700">✖ {n(['confirmada'])} confirmadas</span>}
+    {n(['no_realizada']) > 0 && <span className="text-amber-700">{n(['no_realizada'])} no localizadas</span>}
+    {faltante > 0 && <span className="text-red-700 font-semibold">💰 {fmt(faltante)}</span>}
+  </>
+}
+const statsNR = items => {
+  const vivos = items.filter(r => r.estado !== 'aclarado')
+  const monto = vivos.reduce((s, r) => s + parseFloat(r.monto) - parseFloat(r.monto_en_arqueo || 0), 0)
+  const n = e => items.filter(r => r.estado === e).length
+  return <>
+    {n('por_aclarar') > 0 && <span className="text-amber-700">⏳ {n('por_aclarar')} por aclarar</span>}
+    {n('confirmado') > 0 && <span className="text-red-700">✖ {n('confirmado')} confirmados</span>}
+    {n('aclarado') > 0 && <span className="text-blue-700">✓ {n('aclarado')} aclarados</span>}
+    {monto > 0 && <span className="text-red-700 font-semibold">💰 {fmt(monto)}</span>}
+  </>
 }
 
 function TarjetaAuditoria({ a, esAdmin, onClick }) {
