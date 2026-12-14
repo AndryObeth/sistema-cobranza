@@ -9,7 +9,10 @@ router.get('/', auth, async (req, res) => {
   try {
     const ventas = await prisma.venta.findMany({
       include: {
-        cliente: true,
+        // Solo lo que usa la pantalla: con el cliente completo (fotos de
+        // fachada, observaciones…) la respuesta pesaba varios MB, pasaba de
+        // los 10 s y la app mostraba la copia vieja en caché.
+        cliente: { select: { id_cliente: true, nombre: true, numero_expediente: true } },
         vendedor: { select: { nombre: true } },
         jefe_camioneta: { select: { nombre: true } },
         detalles: true,

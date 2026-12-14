@@ -54,6 +54,25 @@ router.get('/', auth, async (req, res) => {
   }
 })
 
+// GET /api/clientes/opciones — lista ligera (id, nombre, expediente) para
+// elegir cliente al registrar una venta. La lista completa es pesada y con
+// señal lenta la app terminaba mostrando una copia vieja sin los clientes nuevos.
+router.get('/opciones', auth, async (req, res) => {
+  try {
+    const where = { activo: true }
+    if (req.usuario.rol === 'cobrador' && req.usuario.rutas_asignadas?.length) {
+      where.ruta = { in: req.usuario.rutas_asignadas }
+    }
+    const clientes = await prisma.cliente.findMany({
+      where, orderBy: { nombre: 'asc' },
+      select: { id_cliente: true, nombre: true, numero_expediente: true },
+    })
+    res.json(clientes)
+  } catch (error) {
+    res.status(500).json({ error: 'Error al obtener clientes', detalle: error.message })
+  }
+})
+
 // GET /api/clientes/valores-distintos — municipios y colonias distintos con conteo
 // (para detectar y corregir errores de ortografía que dividen un mismo lugar en varios)
 router.get('/valores-distintos', auth, async (req, res) => {

@@ -146,8 +146,8 @@ export default function Ventas() {
 
   const cargarDatos = async () => {
     const [rv, rc] = await Promise.allSettled([
-      api.get('/ventas'),
-      api.get('/clientes'),
+      api.get('/ventas', { timeout: 60000 }),
+      api.get('/clientes/opciones', { timeout: 30000 }),
     ])
     if (rv.status === 'fulfilled') setVentas(rv.value.data)
     if (rc.status === 'fulfilled') setClientes(rc.value.data)
@@ -157,6 +157,8 @@ export default function Ventas() {
   const cargarDatosModal = async () => {
     setCargandoModal(true)
     setErrorModal('')
+    // Clientes otra vez al abrir: así aparece el que se acaba de registrar
+    api.get('/clientes/opciones', { timeout: 30000 }).then(r => setClientes(r.data)).catch(() => {})
     const [rp, rvend, rjefes, rcob] = await Promise.allSettled([
       api.get('/productos'),
       api.get('/usuarios?rol=vendedor'),
