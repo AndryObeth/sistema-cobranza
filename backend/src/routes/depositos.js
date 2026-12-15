@@ -55,11 +55,27 @@ router.get('/', auth, soloAdmin, async (req, res) => {
   }
 })
 
-// POST /api/depositos — { recibido_de, importe, concepto, fecha }
+// POST /api/depositos — { recibido_de, ruta, concepto, fecha, efectivo, transferencias: [{ monto, referencia }] }
+// Con efectivo/transferencias el importe es su suma; sin ellos se acepta `importe` (compatibilidad).
 router.post('/', auth, soloAdmin, async (req, res) => {
   try {
     const { recibido_de, concepto, fecha, ruta } = req.body
-    const importe = parseFloat(req.body.importe)
+    const conDesglose = req.body.efectivo !== undefined || Array.isArray(req.body.transferencias)
+    let importe = parseFloat(req.body.importe)
+    let monto_efectivo = null, transferencias = null
+    if (conDesglose) {
+      monto_efectivo = Math.round((parseFloat(req.body.efectivo) || 0) * 100) / 100
+      if (monto_efectivo < 0) return res.status(400).json({ error: 'El efectivo no puede ser negativo' })
+      transferencias = []
+      for (const t of req.body.transferencias || []) {
+        const monto = Math.round((parseFloat(t?.monto) || 0) * 100) / 100
+        const referencia = String(t?.referencia || '').trim().slice(0, 120)
+        if (!monto && !referencia) continue
+        if (monto <= 0) return res.status(400).json({ error: 'Cada transferencia debe tener un monto mayor a 0' })
+        transferencias.push({ monto, referencia })
+      }
+      importe = Math.round((monto_efectivo + transferencias.reduce((s, t) => s + t.monto, 0)) * 100) / 100
+    }
     if (!recibido_de?.trim()) return res.status(400).json({ error: 'Escribe de quién se recibe' })
     if (!importe || importe <= 0) return res.status(400).json({ error: 'El importe debe ser mayor a 0' })
     if (!concepto?.trim()) return res.status(400).json({ error: 'Escribe el concepto' })
@@ -69,6 +85,8 @@ router.post('/', auth, soloAdmin, async (req, res) => {
         recibido_de: recibido_de.trim(),
         ruta: ruta?.trim() || null,
         importe,
+        monto_efectivo,
+        transferencias: transferencias ?? undefined,
         concepto: concepto.trim(),
         fecha: fechaRecibo(fecha),
         id_usuario_registro: req.usuario.id,

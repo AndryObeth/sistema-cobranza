@@ -1,14 +1,15 @@
 import { useState, useEffect } from 'react'
 import api from '../../api.js'
 import { numeroALetras } from '../../utils/numeroALetras.js'
-import { imprimirReciboHoja, imprimirReciboTicket, compartirRecibo, folioRecibo } from '../../utils/reciboDeposito.js'
+import { imprimirReciboHoja, imprimirReciboTicket, compartirRecibo, folioRecibo, formaDePago } from '../../utils/reciboDeposito.js'
 
 // Cortes → Depósitos: recibos de dinero recibido con folio consecutivo.
 // Reemplaza el talonario físico. Solo administrador.
 
 const fmt = n => `$${parseFloat(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const hoyISO = () => new Date().toLocaleDateString('sv-SE')
-const FORM_VACIO = { recibido_de: '', ruta: '', importe: '', concepto: '', fecha: hoyISO() }
+const FORM_VACIO = { recibido_de: '', ruta: '', efectivo: '', transferencias: [], concepto: '', fecha: hoyISO() }
+const num = v => parseFloat(v) || 0
 const INPUT = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500'
 
 const fechaCorta = f => new Date(f).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'America/Mexico_City' })
@@ -80,16 +81,25 @@ export default function TabDepositos() {
     setForm(f => ({ ...f, recibido_de: nombre, ruta: rutas.length === 1 ? rutas[0] : '' }))
   }
 
+  const transferenciasLlenas = form.transferencias.filter(t => num(t.monto) > 0 || t.referencia.trim())
+  const importeNum = Math.round((num(form.efectivo) + transferenciasLlenas.reduce((s, t) => s + num(t.monto), 0)) * 100) / 100
+  const cambiarTransf = (i, campo, valor) => setForm(f => ({ ...f, transferencias: f.transferencias.map((t, j) => j === i ? { ...t, [campo]: valor } : t) }))
+
   const guardar = async () => {
-    const importe = parseFloat(form.importe)
     if (!form.recibido_de.trim()) { setError('Elige quién entrega el dinero'); return }
     if (!form.ruta.trim()) { setError('Elige la ruta'); return }
-    if (!importe || importe <= 0) { setError('El importe debe ser mayor a 0'); return }
+    if (num(form.efectivo) < 0) { setError('El efectivo no puede ser negativo'); return }
+    if (transferenciasLlenas.some(t => num(t.monto) <= 0)) { setError('Cada transferencia necesita su monto'); return }
+    if (importeNum <= 0) { setError('Captura el efectivo y/o las transferencias'); return }
     if (!form.concepto.trim()) { setError('Escribe el concepto'); return }
     setGuardando(true)
     setError('')
     try {
-      const res = await api.post('/depositos', { ...form, importe })
+      const res = await api.post('/depositos', {
+        recibido_de: form.recibido_de, ruta: form.ruta, concepto: form.concepto, fecha: form.fecha,
+        efectivo: num(form.efectivo),
+        transferencias: transferenciasLlenas.map(t => ({ monto: num(t.monto), referencia: t.referencia.trim() })),
+      })
       setRecienCreado(res.data)
       setRecibos(prev => [res.data, ...prev])
       setForm({ ...FORM_VACIO, fecha: hoyISO() })
@@ -114,7 +124,9 @@ export default function TabDepositos() {
 
   const vigentes = recibos.filter(r => !r.cancelado)
   const total = vigentes.reduce((s, r) => s + parseFloat(r.importe), 0)
-  const importeNum = parseFloat(form.importe)
+  // Recibos viejos (sin forma de pago) no se pueden separar
+  const totalEfectivo = vigentes.reduce((s, r) => s + num(r.monto_efectivo), 0)
+  const totalTransf = vigentes.reduce((s, r) => s + (r.transferencias || []).reduce((a, t) => a + num(t.monto), 0), 0)
 
   return (
     <div className="space-y-6">
@@ -142,12 +154,29 @@ export default function TabDepositos() {
                 placeholder="Se llena al elegir el cobrador" className={INPUT} />
             )}
           </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Importe</label>
-            <input type="number" step="0.01" min="0" inputMode="decimal" value={form.importe}
-              onChange={e => setForm(f => ({ ...f, importe: e.target.value }))} placeholder="0.00" className={INPUT} />
+          <div className="sm:col-span-2 border border-gray-200 rounded-xl p-3 space-y-2">
+            <p className="text-sm font-medium text-gray-700">Forma de pago</p>
+            <div className="flex items-center gap-2">
+              <span className="w-28 shrink-0 text-sm text-gray-700">💵 Efectivo</span>
+              <input type="number" step="0.01" min="0" inputMode="decimal" value={form.efectivo}
+                onChange={e => setForm(f => ({ ...f, efectivo: e.target.value }))} placeholder="0.00" className={INPUT} />
+            </div>
+            {form.transferencias.map((t, i) => (
+              <div key={i} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                <span className="w-28 shrink-0 text-sm text-gray-700">🏦 Transferencia</span>
+                <input type="number" step="0.01" min="0" inputMode="decimal" value={t.monto}
+                  onChange={e => cambiarTransf(i, 'monto', e.target.value)} placeholder="Monto" className={`${INPUT} sm:w-32`} />
+                <input value={t.referencia} onChange={e => cambiarTransf(i, 'referencia', e.target.value)}
+                  placeholder="Referencia (ej. cuenta 74-C, quién la hizo)" className={`${INPUT} flex-1 min-w-0`} />
+                <button type="button" onClick={() => setForm(f => ({ ...f, transferencias: f.transferencias.filter((_, j) => j !== i) }))}
+                  className="text-red-500 hover:text-red-700 text-lg px-1" title="Quitar">✕</button>
+              </div>
+            ))}
+            <button type="button" onClick={() => setForm(f => ({ ...f, transferencias: [...f.transferencias, { monto: '', referencia: '' }] }))}
+              className="text-sm text-blue-700 hover:text-blue-900 font-medium">+ Agregar transferencia</button>
+            <p className="text-sm text-gray-800 border-t border-gray-100 pt-2">Importe total: <span className="font-bold">{fmt(importeNum)}</span></p>
           </div>
-          <div>
+          <div className="sm:col-span-2">
             <label className="block text-sm font-medium text-gray-700 mb-1">Fecha</label>
             <input type="date" value={form.fecha} max={hoyISO()} onChange={e => setForm(f => ({ ...f, fecha: e.target.value }))} className={INPUT} />
           </div>
@@ -159,7 +188,7 @@ export default function TabDepositos() {
           <div className="sm:col-span-2">
             <label className="block text-sm font-medium text-gray-700 mb-1">En concepto de</label>
             <textarea rows={2} value={form.concepto} onChange={e => setForm(f => ({ ...f, concepto: e.target.value }))}
-              placeholder="Ej. Depósito de cobranza semana 1–7 dic, ruta E" className={`${INPUT} resize-none`} />
+              placeholder="Ej. Cobranza del lunes" className={`${INPUT} resize-none`} />
           </div>
         </div>
         {error && <p className="text-red-600 text-sm bg-red-50 rounded-lg px-3 py-2 mt-3">{error}</p>}
@@ -184,6 +213,9 @@ export default function TabDepositos() {
           <h2 className="font-bold text-gray-800">Recibos</h2>
           <p className="text-sm text-gray-600">
             {vigentes.length} recibo{vigentes.length !== 1 ? 's' : ''} · <span className="font-semibold text-gray-800">{fmt(total)}</span>
+            {(totalEfectivo > 0 || totalTransf > 0) && (
+              <span className="block text-xs text-gray-500 text-right">💵 {fmt(totalEfectivo)} · 🏦 {fmt(totalTransf)}</span>
+            )}
           </p>
         </div>
         <div className="grid sm:grid-cols-3 gap-2 mb-4">
@@ -208,6 +240,11 @@ export default function TabDepositos() {
                       {r.cancelado && <span className="ml-2 text-xs font-bold text-red-600">CANCELADO</span>}
                     </p>
                     <p className="text-xs text-gray-500 truncate">{fechaCorta(r.fecha)} · {r.concepto}</p>
+                    {formaDePago(r).length > 0 && (
+                      <p className="text-xs text-gray-600">
+                        {formaDePago(r).map((f, i) => <span key={i} className="mr-2">{f.tipo === 'Efectivo' ? '💵' : '🏦'} {fmt(f.monto)}{f.referencia ? ` (${f.referencia})` : ''}</span>)}
+                      </p>
+                    )}
                     {r.cancelado && <p className="text-xs text-red-500">Motivo: {r.motivo_cancelacion}</p>}
                   </div>
                 </div>

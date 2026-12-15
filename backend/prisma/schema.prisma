@@ -935,6 +935,10 @@ model ReciboDeposito {
   recibido_de        String
   ruta               String?
   importe            Decimal  @db.Decimal(10, 2)
+  // Forma de pago: efectivo + transferencias [{ monto, referencia }]. importe = suma.
+  // Null en recibos de antes de separar la forma de pago.
+  monto_efectivo     Decimal? @db.Decimal(10, 2)
+  transferencias     Json?
   concepto           String
   fecha              DateTime @default(now())
   cancelado          Boolean  @default(false)

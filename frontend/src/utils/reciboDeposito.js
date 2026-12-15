@@ -19,6 +19,17 @@ export const folioRecibo = id => String(id).padStart(4, '0')
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
 const fmtMXN = n => `$${parseFloat(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+// Forma de pago: [{ tipo: 'Efectivo'|'Transferencia', monto, referencia }].
+// Vacío en recibos de antes de separar efectivo y transferencias.
+export function formaDePago(r) {
+  if (r.monto_efectivo == null && !Array.isArray(r.transferencias)) return []
+  const filas = []
+  if (parseFloat(r.monto_efectivo) > 0) filas.push({ tipo: 'Efectivo', monto: parseFloat(r.monto_efectivo), referencia: '' })
+  for (const t of r.transferencias || []) filas.push({ tipo: 'Transferencia', monto: parseFloat(t.monto), referencia: t.referencia || '' })
+  return filas
+}
+const filaTexto = f => `${f.tipo} ${fmtMXN(f.monto)}${f.referencia ? ` (${f.referencia})` : ''}`
+
 const fechaLarga = f => new Date(f).toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Mexico_City' })
 
 // Abre la ventana en el mismo clic (si no, el navegador bloquea el popup)
@@ -54,6 +65,7 @@ function bloqueRecibo(r, etiqueta, logo) {
     <div class="linea"><span class="lbl">He recibido de</span><span class="val">${esc(r.recibido_de)}</span>${r.ruta ? `<span class="lbl" style="min-width:0">Ruta</span><span class="val" style="flex:0 0 22mm;text-align:center;font-weight:700">${esc(r.ruta)}</span>` : ''}</div>
     <div class="caja"><span class="lbl">Importe</span><span class="val grande">${fmtMXN(r.importe)}</span></div>
     <div class="caja"><span class="lbl">Cantidad con letra</span><span class="val">${numeroALetras(r.importe)}</span></div>
+    ${formaDePago(r).length ? `<div class="linea"><span class="lbl">Forma de pago</span><span class="val">${formaDePago(r).map(f => esc(filaTexto(f))).join(' &nbsp;·&nbsp; ')}</span></div>` : ''}
     <div class="linea"><span class="lbl">En concepto de</span><span class="val">${esc(r.concepto)}</span></div>
     <div class="fecha">${EMPRESA.ciudad}, a ${fechaLarga(r.fecha)}</div>
 
@@ -91,7 +103,7 @@ function buildHojaHtml(r, recursos) {
   .lbl { white-space: nowrap; font-weight: 700; min-width: 34mm; }
   .grande { font-size: 18px; font-weight: 800; }
   .fecha { text-align: right; font-size: 12px; color: #000; margin: 2mm 0 0; }
-  .firmas { display: flex; gap: 14mm; margin-top: 14mm; }
+  .firmas { display: flex; gap: 14mm; margin-top: 11mm; }
   .firma { flex: 1; text-align: center; font-size: 11px; }
   .firma b { color: #000; }
   .raya { border-top: 1px solid #000; margin-bottom: 1mm; }
@@ -156,6 +168,7 @@ function buildTicketHtml(r, recursos) {
   <div class="lbl c">IMPORTE</div>
   <div class="monto">${fmtMXN(r.importe)}</div>
   <div class="c sm">${numeroALetras(r.importe)}</div>
+  ${formaDePago(r).length ? `<div class="das"></div><div class="lbl">Forma de pago:</div>${formaDePago(r).map(f => `<div style="display:flex;justify-content:space-between;gap:4px;"><span>${f.tipo}${f.referencia ? ` <span class="sm">${esc(f.referencia)}</span>` : ''}</span><b>${fmtMXN(f.monto)}</b></div>`).join('')}` : ''}
   <div class="das"></div>
   <div class="lbl">En concepto de:</div><div>${esc(r.concepto)}</div>
   ${r.cancelado ? `<div class="das"></div><div class="sm">Motivo: ${esc(r.motivo_cancelacion)}</div>` : ''}
@@ -209,6 +222,10 @@ function textoRecibo(r) {
     center('IMPORTE'),
     center(`$${parseFloat(r.importe).toFixed(2)}`),
     ...partirLineas(numeroALetras(r.importe), W).map(center),
+    ...(formaDePago(r).length ? [das, 'Forma de pago:', ...formaDePago(r).flatMap(f => {
+      const m = `$${f.monto.toFixed(2)}`
+      return [f.tipo + ' '.repeat(Math.max(1, W - f.tipo.length - m.length)) + m, ...(f.referencia ? partirLineas('  ' + f.referencia, W) : [])]
+    })] : []),
     das,
     'En concepto de:',
     ...partirLineas(r.concepto, W),
@@ -327,6 +344,20 @@ async function reciboComoImagen(r) {
   recuadro(fmtMXN(r.importe), 24, true)
   etiqueta('Cantidad con letra')
   recuadro(numeroALetras(r.importe), 13, false)
+  const formas = formaDePago(r)
+  if (formas.length) {
+    etiqueta('Forma de pago')
+    const alto = formas.reduce((s, f) => s + (f.referencia ? 34 : 20), 0) + 10
+    ctx.lineWidth = 1.5; rectRedondo(ctx, X, y, W, alto, 4)
+    let yy = y + 6
+    for (const f of formas) {
+      fuente(14, true); ctx.fillText(f.tipo, X + 8, yy)
+      ctx.textAlign = 'right'; ctx.fillText(fmtMXN(f.monto), X + W - 8, yy); ctx.textAlign = 'left'
+      yy += 18
+      if (f.referencia) { fuente(12); ctx.fillText(f.referencia, X + 16, yy, W - 24); yy += 16 } else yy += 2
+    }
+    y += alto + 10
+  }
   etiqueta('En concepto de')
   subrayado(r.concepto, 14)
 
