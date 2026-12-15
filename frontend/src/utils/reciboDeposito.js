@@ -1,6 +1,7 @@
 // Recibo de depósito (Cortes → Depósitos). Reemplaza el talonario físico.
 // Dos formatos: hoja (original + copia con línea para recortar) y ticket
-// de 58mm / texto para RawBT, igual que los comprobantes de pago.
+// de 58mm; para RawBT se comparte una imagen con el diseño de la hoja
+// (o texto si el celular no permite compartir imágenes).
 import { cargarRecursosTicket } from './ticket.js'
 import { numeroALetras } from './numeroALetras.js'
 
@@ -226,9 +227,162 @@ function textoRecibo(r) {
   ].join('\n')
 }
 
+// ─── Imagen para RawBT (mismo diseño que la hoja, a lo ancho de 58mm) ─────
+// Se dibuja en un canvas de 384 puntos (ancho real de una térmica de 58mm)
+// a escala 2 para que salga nítida, solo en negro (la térmica no imprime grises).
+const ANCHO = 384, ESCALA = 2, M = 10
+
+function cargarImagen(src) {
+  return new Promise(res => {
+    if (!src) return res(null)
+    const img = new Image()
+    img.onload = () => res(img)
+    img.onerror = () => res(null)
+    img.src = src
+  })
+}
+
+function envolver(ctx, texto, ancho) {
+  const palabras = String(texto ?? '').split(/\s+/).filter(Boolean)
+  const lineas = []
+  let actual = ''
+  for (const p of palabras) {
+    const prueba = actual ? actual + ' ' + p : p
+    if (ctx.measureText(prueba).width > ancho && actual) { lineas.push(actual); actual = p }
+    else actual = prueba
+  }
+  if (actual) lineas.push(actual)
+  return lineas.length ? lineas : ['']
+}
+
+function rectRedondo(ctx, x, y, w, h, r) {
+  ctx.beginPath()
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r)
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); ctx.stroke()
+}
+
+async function reciboComoImagen(r) {
+  const recursos = await cargarRecursosTicket()
+  const logo = await cargarImagen(recursos?.logo)
+  const lienzo = document.createElement('canvas')
+  lienzo.width = ANCHO * ESCALA; lienzo.height = 1600 * ESCALA
+  const ctx = lienzo.getContext('2d')
+  ctx.scale(ESCALA, ESCALA)
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, ANCHO, 1600)
+  ctx.fillStyle = '#000'; ctx.strokeStyle = '#000'; ctx.textBaseline = 'top'
+  const fuente = (px, b) => { ctx.font = `${b ? 'bold ' : ''}${px}px Arial, Helvetica, sans-serif` }
+  const X = M + 8, W = ANCHO - 2 * (M + 8) // área interior del marco
+  let y = M + 10
+
+  // Encabezado: logo + datos de la empresa
+  const anchoLogo = 78
+  let altoLogo = 0
+  if (logo) { altoLogo = anchoLogo * logo.height / logo.width; ctx.drawImage(logo, X, y, anchoLogo, altoLogo) }
+  const xt = X + (logo ? anchoLogo + 8 : 0), wt = X + W - xt
+  let yt = y
+  fuente(19, true); ctx.fillText(EMPRESA.nombre, xt, yt, wt); yt += 23
+  fuente(11)
+  for (const l of [EMPRESA.direccion, `R.F.C. ${EMPRESA.rfc}`, `${EMPRESA.ciudad.toUpperCase()}  ${EMPRESA.sucursal.toUpperCase()}`, `TEL: ${EMPRESA.telefono}`, `WhatsApp: ${EMPRESA.whatsapp}`]) {
+    for (const ln of envolver(ctx, l, wt)) { ctx.fillText(ln, xt, yt); yt += 13 }
+  }
+  y = Math.max(y + altoLogo, yt) + 6
+  ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X, y); ctx.lineTo(X + W, y); ctx.stroke()
+  y += 10
+
+  // Folio
+  const f = new Date(r.fecha)
+  const hora = f.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Mexico_City' })
+  fuente(15, true); ctx.fillText('RECIBO DE', X, y + 6); ctx.fillText('DEPÓSITO', X, y + 24)
+  const wf = 150, xf = X + W - wf
+  ctx.lineWidth = 1.5; rectRedondo(ctx, xf, y, wf, 52, 4)
+  ctx.textAlign = 'center'
+  fuente(10, true); ctx.fillText('RECIBO', xf + wf / 2, y + 5)
+  fuente(22, true); ctx.fillText(`N° ${folioRecibo(r.id_recibo)}`, xf + wf / 2, y + 18)
+  fuente(9); ctx.fillText('ORIGINAL', xf + wf / 2, y + 41)
+  ctx.textAlign = 'left'
+  y += 64
+
+  // Campos
+  const etiqueta = t => { fuente(13, true); ctx.fillText(t, X, y); y += 17 }
+  const subrayado = (texto, px = 15, b = false) => {
+    fuente(px, b)
+    for (const ln of envolver(ctx, texto, W - 8)) { ctx.fillText(ln, X + 4, y); y += px + 4 }
+    ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X, y); ctx.lineTo(X + W, y); ctx.stroke()
+    y += 10
+  }
+  const recuadro = (texto, px, b) => {
+    fuente(px, b)
+    const lineas = envolver(ctx, texto, W - 16)
+    const alto = lineas.length * (px + 4) + 12
+    ctx.lineWidth = 1.5; rectRedondo(ctx, X, y, W, alto, 4)
+    let yy = y + 7
+    for (const ln of lineas) { ctx.fillText(ln, X + 8, yy); yy += px + 4 }
+    y += alto + 10
+  }
+
+  etiqueta('He recibido de')
+  subrayado(r.recibido_de, 16, true)
+  if (r.ruta) { etiqueta('Ruta'); subrayado(r.ruta, 16, true) }
+  etiqueta('Importe')
+  recuadro(fmtMXN(r.importe), 24, true)
+  etiqueta('Cantidad con letra')
+  recuadro(numeroALetras(r.importe), 13, false)
+  etiqueta('En concepto de')
+  subrayado(r.concepto, 14)
+
+  fuente(12); ctx.textAlign = 'right'
+  for (const ln of envolver(ctx, `${EMPRESA.ciudad}, a ${fechaLarga(r.fecha)}  ${hora}`, W)) { ctx.fillText(ln, X + W, y); y += 15 }
+  ctx.textAlign = 'left'
+
+  if (r.cancelado) {
+    y += 8
+    ctx.lineWidth = 3; rectRedondo(ctx, X + 30, y, W - 60, 40, 4)
+    fuente(26, true); ctx.textAlign = 'center'; ctx.fillText('CANCELADO', X + W / 2, y + 7); ctx.textAlign = 'left'
+    y += 50
+    fuente(11); for (const ln of envolver(ctx, 'Motivo: ' + (r.motivo_cancelacion || ''), W)) { ctx.fillText(ln, X, y); y += 14 }
+  }
+
+  // Firmas lado a lado, como en la hoja
+  y += 50
+  const wfirma = (W - 20) / 2
+  let yMax = y
+  ;[['Entregó', r.recibido_de], ['Recibió', r.registrado_por?.nombre || '']].forEach(([tit, nombre], i) => {
+    const xc = X + i * (wfirma + 20)
+    ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(xc, y); ctx.lineTo(xc + wfirma, y); ctx.stroke()
+    ctx.textAlign = 'center'
+    let yy = y + 4
+    fuente(11); ctx.fillText(tit, xc + wfirma / 2, yy); yy += 14
+    fuente(11, true); for (const ln of envolver(ctx, nombre, wfirma)) { ctx.fillText(ln, xc + wfirma / 2, yy); yy += 14 }
+    ctx.textAlign = 'left'
+    yMax = Math.max(yMax, yy)
+  })
+  y = yMax + 10
+
+  // Marco exterior
+  ctx.lineWidth = 2; rectRedondo(ctx, M, M, ANCHO - 2 * M, y - M, 6)
+  y += 8
+  fuente(11); ctx.textAlign = 'center'; ctx.fillText('Conserve este recibo', ANCHO / 2, y); ctx.textAlign = 'left'
+  y += 40 // espacio para cortar el papel
+
+  const final = document.createElement('canvas')
+  final.width = ANCHO * ESCALA; final.height = Math.ceil(y * ESCALA)
+  final.getContext('2d').drawImage(lienzo, 0, 0)
+  return new Promise(res => final.toBlob(res, 'image/png'))
+}
+
 export async function compartirRecibo(r) {
+  const titulo = `Recibo ${folioRecibo(r.id_recibo)}`
   try {
-    await navigator.share({ title: `Recibo ${folioRecibo(r.id_recibo)}`, text: textoRecibo(r) })
+    let archivo = null
+    try {
+      const blob = await reciboComoImagen(r)
+      if (blob) archivo = new File([blob], `recibo-${folioRecibo(r.id_recibo)}.png`, { type: 'image/png' })
+    } catch { /* si no se pudo dibujar, se manda en texto */ }
+    if (archivo && navigator.canShare?.({ files: [archivo] })) {
+      await navigator.share({ title: titulo, files: [archivo] })
+    } else {
+      await navigator.share({ title: titulo, text: textoRecibo(r) })
+    }
   } catch (e) {
     if (e.name !== 'AbortError') alert('No se pudo compartir: ' + e.message)
   }
