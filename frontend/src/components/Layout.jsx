@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { queueCount, queueErrorCount, sincronizarCola } from '../utils/offlineQueue'
+import { queueCount, queueErrorCount, sincronizarCola, operacionesRechazadas, reintentarOperacion, descartarOperacion } from '../utils/offlineQueue'
 import api from '../api'
 
 // El supervisor_cobranza ve lo mismo que un cobrador (Cobranza, Agenda,
@@ -27,6 +27,82 @@ const menu = [
   { path: '/prestamos-empleados', label: 'Préstamos Empleados', icono: '💵', roles: ['administrador'] },
 ]
 
+// Descripción legible de una operación de la cola offline
+const NOMBRE_OP = {
+  POST_PAGO: '💵 Pago', POST_VISITA: '📝 Visita', PUT_DIA: '📅 Día de cobranza', PUT_UBICACION: '📍 Ubicación',
+  UBICACION_NOMBRADA: '📍 Ubicación / domicilio', PUT_CLIENTE_COMPLETO: '👤 Datos del cliente', PUT_FRECUENCIA: '🔁 Frecuencia',
+  POST_VERIFICACION: '🔍 Primera visita', PUT_ARQUEO: '🕵️ Arqueo de supervisión', POST_LIQUIDACION_ANTICIPADA: '💰 Liquidación anticipada',
+}
+const RESULTADO_ARQUEO = { revisada: 'tarjeta revisada', sin_tarjeta: 'no tiene tarjeta', no_localizado: 'no localizado' }
+function detalleOperacion(op) {
+  const d = op.datos || {}
+  const m = d._meta || {}
+  const partes = []
+  if (m.cliente_nombre) partes.push(m.cliente_nombre)
+  if (m.folio_cuenta) partes.push(`Cuenta ${m.folio_cuenta}`)
+  if (op.tipo === 'POST_PAGO' && d.monto_pago != null) partes.push(`$${parseFloat(d.monto_pago).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`)
+  if (op.tipo === 'POST_PAGO' && d.id_auditoria) partes.push('abono en supervisión')
+  if (op.tipo === 'PUT_ARQUEO') {
+    partes.push(`arqueo #${d.id_auditoria}`)
+    if (d.payload?.resultado) partes.push(RESULTADO_ARQUEO[d.payload.resultado] || d.payload.resultado)
+    if (d.payload?.saldo_tarjeta != null && d.payload.saldo_tarjeta !== '') partes.push(`saldo tarjeta $${d.payload.saldo_tarjeta}`)
+    if (d.payload?.repaso) partes.push('repaso')
+  }
+  if (!m.folio_cuenta && d.id_cuenta) partes.push(`id cuenta ${d.id_cuenta}`)
+  if (d.id_cliente || d.idCliente) partes.push(`id cliente ${d.id_cliente || d.idCliente}`)
+  return partes.join(' · ')
+}
+
+function ModalRechazados({ onCerrar }) {
+  const [ops, setOps] = useState(operacionesRechazadas())
+  const [trabajando, setTrabajando] = useState(null)
+  const [aviso, setAviso] = useState('')
+  const refrescar = () => setOps(operacionesRechazadas())
+  const reintentar = async (op) => {
+    setTrabajando(op.id); setAviso('')
+    const r = await reintentarOperacion(op.id)
+    setTrabajando(null)
+    setAviso(r.sincronizado ? '✅ Se subió correctamente' : r.errorEsDeRed ? 'Sin señal, inténtalo después' : `Sigue rechazado: ${r.error}`)
+    refrescar()
+  }
+  const descartar = (op) => {
+    if (!window.confirm('¿Descartar este registro? Ya no se va a subir. Anota los datos antes si los necesitas capturar de otra forma.')) return
+    descartarOperacion(op.id); refrescar()
+  }
+  return (
+    <div className="fixed inset-0 bg-black/50 z-[60] flex items-end sm:items-center justify-center p-3" onClick={onCerrar}>
+      <div className="bg-white rounded-2xl w-full max-w-md max-h-[85vh] overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-3 mb-1">
+          <h2 className="font-bold text-gray-800">Registros rechazados por el servidor</h2>
+          <button onClick={onCerrar} className="text-gray-400 hover:text-gray-600 text-xl leading-none">✕</button>
+        </div>
+        <p className="text-xs text-gray-500 mb-3">Se guardaron sin señal y al subirlos el servidor no los aceptó. Lee el motivo: reintenta si ya se corrigió, o descártalo si ya no aplica.</p>
+        {aviso && <p className="text-sm bg-gray-50 rounded-lg px-3 py-2 mb-3">{aviso}</p>}
+        {ops.length === 0 ? (
+          <p className="text-center text-gray-400 py-6 text-sm">No hay registros rechazados</p>
+        ) : ops.map(op => (
+          <div key={op.id} className="border border-amber-200 bg-amber-50 rounded-xl p-3 mb-3">
+            <p className="font-semibold text-gray-800 text-sm">{NOMBRE_OP[op.tipo] || op.tipo}</p>
+            <p className="text-xs text-gray-600">{detalleOperacion(op)}</p>
+            <p className="text-xs text-gray-500">Guardado: {new Date(op.timestamp).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', dateStyle: 'short', timeStyle: 'short' })}</p>
+            <p className="text-sm text-red-700 mt-1"><b>Motivo:</b> {op.error}</p>
+            <div className="flex gap-2 mt-2">
+              <button onClick={() => reintentar(op)} disabled={!!trabajando}
+                className="flex-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white py-1.5 rounded-lg text-xs font-semibold">
+                {trabajando === op.id ? 'Subiendo…' : '🔄 Reintentar'}
+              </button>
+              <button onClick={() => descartar(op)} disabled={!!trabajando}
+                className="flex-1 border border-red-300 text-red-600 hover:bg-red-50 disabled:opacity-50 py-1.5 rounded-lg text-xs font-semibold">
+                🗑 Descartar
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export default function Layout({ children }) {
   const { usuario, logout } = useAuth()
   const location = useLocation()
@@ -39,6 +115,7 @@ export default function Layout({ children }) {
   const [enLinea, setEnLinea]       = useState(navigator.onLine)
   const [pendientes, setPendientes] = useState(queueCount())
   const [conErrores, setConErrores] = useState(queueErrorCount())
+  const [verRechazados, setVerRechazados] = useState(false)
   const [toast, setToast]           = useState(null)
   const [comentariosNoLeidos, setComentariosNoLeidos] = useState(0)
   const [pendientesVerificacion, setPendientesVerificacion] = useState(0)
@@ -397,11 +474,11 @@ export default function Layout({ children }) {
           ))}
         </nav>
 
-        {/* Indicador de conexión */}
-        <div className={[
+        {/* Indicador de conexión (con rechazados: se toca para ver el detalle) */}
+        <div onClick={conErrores > 0 && !sincProgreso ? () => setVerRechazados(true) : undefined} className={[
           'mx-2 mb-2 px-3 py-2 rounded-lg text-xs flex items-center gap-2',
           sincProgreso ? 'bg-blue-900/60 text-blue-200'
-            : conErrores > 0 ? 'bg-amber-900/60 text-amber-300'
+            : conErrores > 0 ? 'bg-amber-900/60 text-amber-300 cursor-pointer hover:bg-amber-900/80'
             : pendientes > 0 ? 'bg-blue-900/50 text-blue-200'
             : enLinea ? 'bg-gray-800 text-gray-300' : 'bg-red-900/60 text-red-300',
           colapsado ? 'justify-center' : '',
@@ -458,6 +535,10 @@ export default function Layout({ children }) {
           )}
         </div>
       </aside>
+
+      {verRechazados && (
+        <ModalRechazados onCerrar={() => { setVerRechazados(false); setPendientes(queueCount()); setConErrores(queueErrorCount()) }} />
+      )}
 
       {/* Botón hamburguesa móvil (siempre visible en mobile) */}
       <button

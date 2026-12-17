@@ -315,6 +315,25 @@ export async function sincronizarCola(onProgreso, concurrencia = 5) {
   }
 }
 
+// ── Revisar operaciones rechazadas (aviso "rechazado(s) por el servidor") ───
+
+export function operacionesRechazadas() {
+  return getQueue().filter(op => !op.sincronizado && op.error && !op.errorEsDeRed)
+}
+
+// Reintenta una sola operación. Devuelve el resultado de enviarOperacion.
+export async function reintentarOperacion(id) {
+  const op = getQueue().find(o => o.id === id)
+  if (!op) return { sincronizado: true, error: null, errorEsDeRed: false }
+  const r = await enviarOperacion(op)
+  saveQueue(getQueue().map(o => o.id === id ? { ...o, ...r } : o).filter(o => !o.sincronizado))
+  return r
+}
+
+export function descartarOperacion(id) {
+  saveQueue(getQueue().filter(o => o.id !== id))
+}
+
 // ── Limpiar operaciones con error manualmente ─────────────────────────────────
 
 export function limpiarErrores() {
