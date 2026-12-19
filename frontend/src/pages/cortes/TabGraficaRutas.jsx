@@ -47,7 +47,11 @@ const PERIODOS = {
 
 const DIAS_SEMANA = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
 const CONFIG_KEY = 'grafica_rutas_inicio'
-const leerConfig = () => { try { return { dia_semana: 1, dia: 1, ...JSON.parse(localStorage.getItem(CONFIG_KEY) || '{}') } } catch { return { dia_semana: 1, dia: 1 } } }
+const leerConfig = () => { try { return { dia_semana: 1, dia: 1, rutas: {}, ...JSON.parse(localStorage.getItem(CONFIG_KEY) || '{}') } } catch { return { dia_semana: 1, dia: 1, rutas: {} } } }
+const CORTO = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
+// Días de trabajo de una ruta: { inicio, fin } (0=domingo). Sin configurar = semana general completa.
+const diasDe = (inicio, ruta) => inicio.rutas?.[ruta] || { inicio: inicio.dia_semana, fin: (inicio.dia_semana + 6) % 7 }
+const textoDias = d => `${CORTO[d.inicio]} – ${CORTO[d.fin]}`
 
 const METRICAS = {
   monto:   { titulo: 'Monto cobrado', fmt, fmtEje: fmtCorto },
@@ -111,7 +115,7 @@ function Barras({ serie, metrica, P, alto = 150, ancho: W = 320, onElegir, elegi
                 {p.estado === 'baja' ? '▼' : '▲'}
               </text>
             )}
-            {(i % cadaCuanto === 0 || i === n - 1) && (
+            {((i % cadaCuanto === 0 && (cadaCuanto === 1 || i < n - 2)) || i === n - 1) && (
               <text x={x + ancho / 2} y={H - 6} textAnchor="middle" fontSize="8.5" fill="#6b7280">
                 {p.enCurso ? 'actual' : P.corto(p.semana)}
               </text>
@@ -143,7 +147,7 @@ function Detalle({ p, metrica, P }) {
   )
 }
 
-function Tarjeta({ titulo, serie, metrica, P, grande }) {
+function Tarjeta({ titulo, nota, serie, metrica, P, grande }) {
   const [elegida, setElegida] = useState(null)
   const M = METRICAS[metrica]
   const terminadas = serie.filter(p => !p.enCurso)
@@ -160,7 +164,7 @@ function Tarjeta({ titulo, serie, metrica, P, grande }) {
     <div className="bg-white rounded-2xl shadow p-4" onMouseLeave={() => setElegida(null)}>
       <div className="flex items-start justify-between gap-2 mb-1">
         <div>
-          <p className="font-bold text-gray-800">{titulo}</p>
+          <p className="font-bold text-gray-800">{titulo}{nota && <span className="ml-2 text-xs font-medium text-gray-500">{nota}</span>}</p>
           {ultima && <p className="text-xs text-gray-500">Último periodo cerrado: <b className="text-gray-800">{M.fmt(ultima.valor)}</b>
             {ultima.ref != null && <span> ({pct(ultima.cambio)} vs prom.)</span>}</p>}
           {enCurso && <p className="text-xs text-gray-400">El periodo en curso va: {M.fmt(enCurso.valor)}</p>}
@@ -208,15 +212,38 @@ export default function TabGraficaRutas() {
   }, [periodo, dia, datos])
   const [error, setError] = useState('')
   const [verTabla, setVerTabla] = useState(false)
+  const [verDias, setVerDias] = useState(false)
+  // Solo las rutas con otro día de inicio que el general se mandan al servidor
+  const rutasSemana = useMemo(() => {
+    const o = {}
+    for (const [r, d] of Object.entries(inicio.rutas || {})) if (d.inicio !== inicio.dia_semana) o[r] = d.inicio
+    return JSON.stringify(o)
+  }, [inicio])
+  const cambiarDiasRuta = (ruta, cambios) => setInicio(prev => {
+    const actual = diasDe(prev, ruta)
+    const d = { ...actual, ...cambios }
+    if (cambios.inicio != null && cambios.fin == null) d.fin = (d.inicio + 6) % 7
+    const rutasN = { ...(prev.rutas || {}), [ruta]: d }
+    const nuevo = { ...prev, rutas: rutasN }
+    try { localStorage.setItem(CONFIG_KEY, JSON.stringify(nuevo)) } catch {}
+    return nuevo
+  })
+  const quitarDiasRuta = ruta => setInicio(prev => {
+    const rutasN = { ...(prev.rutas || {}) }
+    delete rutasN[ruta]
+    const nuevo = { ...prev, rutas: rutasN }
+    try { localStorage.setItem(CONFIG_KEY, JSON.stringify(nuevo)) } catch {}
+    return nuevo
+  })
 
   useEffect(() => {
     setDatos(null); setError('')
     let vigente = true
-    api.get('/cortes/grafica-rutas', { params: { periodo, n: semanas, dia_semana: inicio.dia_semana, dia }, timeout: 60000 })
+    api.get('/cortes/grafica-rutas', { params: { periodo, n: semanas, dia_semana: inicio.dia_semana, dia, ...(periodo === 'semana' && rutasSemana !== '{}' ? { rutas_semana: rutasSemana } : {}) }, timeout: 60000 })
       .then(r => { if (vigente) setDatos(r.data) })
       .catch(e => { if (vigente) setError(e.response?.data?.error || 'No se pudo cargar la gráfica (revisa la conexión)') })
     return () => { vigente = false }
-  }, [periodo, semanas, inicio.dia_semana, dia])
+  }, [periodo, semanas, inicio.dia_semana, dia, periodo === 'semana' ? rutasSemana : ''])
 
   const { total, rutas, alertas } = useMemo(() => {
     if (!datos) return { total: [], rutas: [], alertas: [] }
@@ -233,14 +260,32 @@ export default function TabGraficaRutas() {
       s.monto += f.monto; s.pagos += f.pagos; s.cuentas += f.cuentas
       sumas.set(f.semana, s)
     }
-    const total = armarSerie(lista, semana_actual, [...sumas.values()], metrica)
     const rutas = [...porRuta.entries()]
       .sort(([a], [b]) => (a === 'SIN RUTA') - (b === 'SIN RUTA') || a.localeCompare(b))
-      .map(([ruta, fs]) => ({ ruta, serie: armarSerie(lista, semana_actual, fs, metrica) }))
-    const alertas = rutas.flatMap(r => r.serie.filter(p => p.estado).map(p => ({ ruta: r.ruta, ...p })))
+      .map(([ruta, fs]) => {
+        // Ruta con su propia semana (otro día de inicio): sus propios periodos
+        const propia = datos.por_ruta?.[ruta]
+        const Pr = !inicio.rutas?.[ruta] ? P : {
+          ...P, corto: diaMes,
+          rango: iso => {
+            const d = diasDe(inicio, ruta)
+            const [y, m, dd] = iso.split('-').map(Number)
+            const fin = new Date(Date.UTC(y, m - 1, dd + ((d.fin - d.inicio + 7) % 7))).toISOString().slice(0, 10)
+            return `${diaMes(iso)} – ${diaMes(fin)} ${fin.slice(0, 4)}`
+          },
+        }
+        return { ruta, P: Pr, serie: armarSerie(propia?.semanas || lista, propia?.semana_actual || semana_actual, fs, metrica) }
+      })
+    // Total: suma por posición (la semana N de cada ruta, aunque empiecen en días distintos)
+    const total = armarSerie(lista, semana_actual, lista.map((sem, i) => rutas.reduce((acc, r) => {
+      const p = r.serie[i]
+      if (p) { acc.monto += p.monto; acc.pagos += p.pagos; acc.cuentas += p.cuentas }
+      return acc
+    }, { semana: sem, monto: 0, pagos: 0, cuentas: 0 })), metrica)
+    const alertas = rutas.flatMap(r => r.serie.filter(p => p.estado).map(p => ({ ruta: r.ruta, P: r.P, ...p })))
       .sort((a, b) => b.semana.localeCompare(a.semana) || a.ruta.localeCompare(b.ruta))
     return { total, rutas, alertas }
-  }, [datos, metrica])
+  }, [datos, metrica, P, inicio])
 
   const BTN = (activo) => `px-3 py-1.5 text-sm rounded-md font-medium transition ${activo ? 'bg-white shadow text-blue-700' : 'text-gray-600 hover:text-gray-800'}`
 
@@ -273,6 +318,11 @@ export default function TabGraficaRutas() {
             </select>
           )}
         </label>
+        {periodo === 'semana' && (
+          <button onClick={() => setVerDias(v => !v)} className="text-sm text-blue-700 hover:text-blue-900 font-medium px-2">
+            ⚙️ Días por ruta{Object.keys(inicio.rutas || {}).length ? ` (${Object.keys(inicio.rutas).length})` : ''}
+          </button>
+        )}
         <button onClick={() => setVerTabla(v => !v)} className="text-sm text-blue-700 hover:text-blue-900 font-medium px-2">
           {verTabla ? '📊 Ver gráficas' : '📋 Ver tabla'}
         </button>
@@ -286,6 +336,39 @@ export default function TabGraficaRutas() {
         Un periodo terminado se marca <b style={{ color: BAJA }}>▼ bajó</b> o <b style={{ color: SUBE }}>▲ subió</b> si se aleja 25% o más del promedio de sus 4 anteriores.
         La barra clara es el periodo en curso. Cada ruta usa su propia escala.
       </p>
+
+      {periodo === 'semana' && verDias && (
+        <div className="bg-white rounded-2xl shadow p-4">
+          <p className="font-bold text-gray-800">Días de trabajo por ruta</p>
+          <p className="text-xs text-gray-500 mb-3">
+            Para cobradores que no trabajan de {DIAS_SEMANA[inicio.dia_semana].toLowerCase()} a {DIAS_SEMANA[(inicio.dia_semana + 6) % 7].toLowerCase()}{' '}
+            (ej. domingo a viernes, o sábado a jueves). Lo que se cobre en su día de descanso cuenta en la semana que acaba de terminar.
+            Se guarda en este equipo.
+          </p>
+          <div className="grid sm:grid-cols-2 gap-2">
+            {rutas.filter(r => r.ruta !== 'SIN RUTA').map(({ ruta }) => {
+              const d = diasDe(inicio, ruta)
+              const propia = !!inicio.rutas?.[ruta]
+              const opcionesFin = Array.from({ length: 7 }, (_, k) => (d.inicio + k) % 7)
+              return (
+                <div key={ruta} className={`flex flex-wrap items-center gap-2 text-sm rounded-lg px-3 py-2 ${propia ? 'bg-blue-50' : 'bg-gray-50'}`}>
+                  <span className="font-semibold text-gray-800 w-16">Ruta {ruta}</span>
+                  <select value={d.inicio} onChange={e => cambiarDiasRuta(ruta, { inicio: parseInt(e.target.value) })}
+                    className="border border-gray-300 rounded-lg px-2 py-1 text-sm bg-white" aria-label={`Inicia ruta ${ruta}`}>
+                    {DIAS_SEMANA.map((x, i) => <option key={i} value={i}>{x}</option>)}
+                  </select>
+                  <span className="text-gray-500">a</span>
+                  <select value={d.fin} onChange={e => cambiarDiasRuta(ruta, { fin: parseInt(e.target.value) })}
+                    className="border border-gray-300 rounded-lg px-2 py-1 text-sm bg-white" aria-label={`Termina ruta ${ruta}`}>
+                    {opcionesFin.map(i => <option key={i} value={i}>{DIAS_SEMANA[i]}</option>)}
+                  </select>
+                  {propia && <button onClick={() => quitarDiasRuta(ruta)} className="text-xs text-gray-500 hover:text-red-600 ml-auto">usar general</button>}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {error && <p className="text-red-600 text-sm bg-red-50 rounded-lg px-3 py-2">{error}</p>}
       {!datos && !error && <p className="text-center text-gray-400 py-10 text-sm">Cargando...</p>}
@@ -301,11 +384,11 @@ export default function TabGraficaRutas() {
               </tr>
             </thead>
             <tbody>
-              {[...total].reverse().map(t => (
+              {total.map((t, i) => ({ t, i })).reverse().map(({ t, i }) => (
                 <tr key={t.semana} className="border-b border-gray-50">
                   <td className="py-1 pr-2 whitespace-nowrap sticky left-0 bg-white">{P.rango(t.semana)}{t.enCurso ? ' (en curso)' : ''}</td>
                   {rutas.map(r => {
-                    const p = r.serie.find(x => x.semana === t.semana)
+                    const p = r.serie[i]
                     return (
                       <td key={r.ruta} className="text-right px-2 whitespace-nowrap">
                         {METRICAS[metrica].fmt(p.valor).replace(' cuentas', '')}
@@ -334,7 +417,7 @@ export default function TabGraficaRutas() {
                   <p key={a.ruta + a.semana} className="text-xs py-1.5 flex flex-wrap items-center gap-x-2">
                     <span className="font-bold whitespace-nowrap" style={{ color: a.estado === 'baja' ? BAJA : SUBE }}>{a.estado === 'baja' ? '▼ Bajó' : '▲ Subió'}</span>
                     <span className="font-semibold text-gray-800 whitespace-nowrap">Ruta {a.ruta}</span>
-                    <span className="text-gray-600">{P.rango(a.semana)}: {METRICAS[metrica].fmt(a.valor)} vs prom. {METRICAS[metrica].fmt(Math.round(a.ref))} ({pct(a.cambio)})</span>
+                    <span className="text-gray-600">{a.P.rango(a.semana)}: {METRICAS[metrica].fmt(a.valor)} vs prom. {METRICAS[metrica].fmt(Math.round(a.ref))} ({pct(a.cambio)})</span>
                   </p>
                 ))}
               </div>
@@ -342,7 +425,7 @@ export default function TabGraficaRutas() {
           )}
 
           <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
-            {rutas.map(r => <Tarjeta key={r.ruta} titulo={r.ruta === 'SIN RUTA' ? 'Sin ruta' : `Ruta ${r.ruta}`} serie={r.serie} metrica={metrica} P={P} />)}
+            {rutas.map(r => <Tarjeta key={r.ruta} titulo={r.ruta === 'SIN RUTA' ? 'Sin ruta' : `Ruta ${r.ruta}`} nota={periodo === 'semana' ? textoDias(diasDe(inicio, r.ruta)) : null} serie={r.serie} metrica={metrica} P={r.P} />)}
           </div>
         </>
       )}

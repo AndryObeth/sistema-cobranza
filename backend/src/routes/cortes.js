@@ -43,7 +43,7 @@ function semanaActual() {
 // ─────────────────────────────────────────
 
 // 1. GET /api/cortes/cobrador/resumen/:id_cobrador
-// GET /api/cortes/grafica-rutas?periodo=semana|quincena|mes|bimestre&n=12&dia_semana=1&dia=1
+// GET /api/cortes/grafica-rutas?periodo=semana|quincena|mes|bimestre&n=12&dia_semana=1&dia=1&rutas_semana={"E":0}
 // Cobranza por ruta y periodo (hora México) para la gráfica de Cortes. Solo admin.
 // El admin elige dónde empieza cada periodo:
 //   semana   → dia_semana (0=domingo … 6=sábado; default lunes)
@@ -87,7 +87,14 @@ function sqlPeriodo(periodo, op) {
   const dd = Prisma.sql`EXTRACT(DAY FROM f)::int`
   const dias = v => Prisma.sql`interval '1 day' * ${n(v)}`
   const mesIni = Prisma.sql`(CASE WHEN ${dd} >= ${n(op.dia)} THEN date_trunc('month', f) ELSE date_trunc('month', f) - interval '1 month' END)`
-  if (periodo === 'semana') return Prisma.sql`(f - ((EXTRACT(DOW FROM f)::int - ${n(op.diaSemana)} + 7) % 7))`
+  if (periodo === 'semana') {
+    // Cada ruta puede tener su propio día de inicio (op.porRuta); las demás usan el general
+    const casos = Object.entries(op.porRuta || {})
+    const dow = casos.length
+      ? Prisma.sql`(CASE ruta ${Prisma.join(casos.map(([r, d]) => Prisma.sql`WHEN ${r} THEN ${n(d)}`), ' ')} ELSE ${n(op.diaSemana)} END)`
+      : n(op.diaSemana)
+    return Prisma.sql`(f - ((EXTRACT(DOW FROM f)::int - ${dow} + 7) % 7))`
+  }
   if (periodo === 'quincena') return Prisma.sql`(CASE WHEN ${dd} >= ${n(op.dia + 15)} THEN date_trunc('month', f) + ${dias(op.dia + 14)}
     WHEN ${dd} >= ${n(op.dia)} THEN date_trunc('month', f) + ${dias(op.dia - 1)}
     ELSE date_trunc('month', f) - interval '1 month' + ${dias(op.dia + 14)} END)`
@@ -106,12 +113,29 @@ router.get('/grafica-rutas', auth, async (req, res) => {
     const op = {
       diaSemana: ds >= 0 && ds <= 6 ? ds : 1,
       dia: Math.min(periodo === 'quincena' ? 13 : 28, Math.max(1, parseInt(req.query.dia) || 1)),
+      porRuta: {},
     }
-    const actual = inicioPeriodo(fechaMexicoISO(), periodo, op)
-    const lista = [actual]
-    while (lista.length < n) lista.unshift(periodoAnterior(lista[0], periodo, op))
-    // fin = día anterior al inicio del siguiente periodo
-    const fines = lista.map(ini => sumarDiasISO(periodoSiguiente(ini, periodo, op), -1))
+    // rutas_semana = {"E":0,"B":6}: día en que empieza la semana de cada ruta
+    // (cobradores que trabajan domingo–viernes, sábado–jueves…). Solo semanal.
+    if (periodo === 'semana' && req.query.rutas_semana) {
+      try {
+        for (const [r, d] of Object.entries(JSON.parse(req.query.rutas_semana))) {
+          const ruta = String(r).trim().toUpperCase().slice(0, 30), dia = parseInt(d)
+          if (ruta && dia >= 0 && dia <= 6 && dia !== op.diaSemana) op.porRuta[ruta] = dia
+        }
+      } catch { /* parámetro inválido: se ignora */ }
+    }
+    const armarLista = o => {
+      const actual = inicioPeriodo(fechaMexicoISO(), periodo, o)
+      const lista = [actual]
+      while (lista.length < n) lista.unshift(periodoAnterior(lista[0], periodo, o))
+      // fin = día anterior al inicio del siguiente periodo
+      return { semanas: lista, fines: lista.map(ini => sumarDiasISO(periodoSiguiente(ini, periodo, o), -1)), semana_actual: actual }
+    }
+    const general = armarLista(op)
+    const lista = general.semanas, fines = general.fines, actual = general.semana_actual
+    const porRuta = Object.fromEntries(Object.entries(op.porRuta).map(([r, d]) => [r, armarLista({ ...op, diaSemana: d })]))
+    const desde = [lista[0], ...Object.values(porRuta).map(x => x.semanas[0])].sort()[0]
     const filas = await prisma.$queryRaw`
       WITH x AS (
         SELECT COALESCE(NULLIF(TRIM(UPPER(cl.ruta)), ''), 'SIN RUTA') AS ruta,
@@ -120,7 +144,7 @@ router.get('/grafica-rutas', auth, async (req, res) => {
         FROM pagos p
         JOIN cuentas c ON c.id_cuenta = p.id_cuenta
         JOIN clientes cl ON cl.id_cliente = c.id_cliente
-        WHERE p.fecha_pago >= ${inicioDiaMexico(lista[0])}
+        WHERE p.fecha_pago >= ${inicioDiaMexico(desde)}
           AND p.tipo_pago::text NOT IN (${Prisma.join(TIPOS_PAGO_NO_COBRANZA)})
       )
       SELECT ruta,
@@ -132,7 +156,12 @@ router.get('/grafica-rutas', auth, async (req, res) => {
       GROUP BY 1, 2
       ORDER BY 1, 2`
     // "semana(s)" se conserva como nombre de campo: es el inicio de cada periodo
-    res.json({ periodo, dia_semana: op.diaSemana, dia: op.dia, semanas: lista, fines, semana_actual: actual, filas })
+    // por_ruta: periodos propios de las rutas con otro día de inicio (mismo número de periodos,
+    // alineados por posición con los generales para sumar el total)
+    // (se quitan los pedazos de periodo que quedan antes del primero de cada ruta)
+    const validos = r => new Set((porRuta[r] || general).semanas)
+    const filasOk = filas.filter(f => validos(f.ruta).has(f.semana))
+    res.json({ periodo, dia_semana: op.diaSemana, dia: op.dia, semanas: lista, fines, semana_actual: actual, por_ruta: porRuta, filas: filasOk })
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener la gráfica', detalle: error.message })
   }
