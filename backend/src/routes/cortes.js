@@ -1,7 +1,7 @@
 const express = require('express')
 const router = express.Router()
 const auth = require('../middlewares/auth')
-const { PrismaClient } = require('@prisma/client')
+const { PrismaClient, Prisma } = require('@prisma/client')
 const prisma = new PrismaClient()
 
 // Helpers de fecha en zona horaria de México (UTC-6 fijo, sin horario de verano)
@@ -43,6 +43,101 @@ function semanaActual() {
 // ─────────────────────────────────────────
 
 // 1. GET /api/cortes/cobrador/resumen/:id_cobrador
+// GET /api/cortes/grafica-rutas?periodo=semana|quincena|mes|bimestre&n=12&dia_semana=1&dia=1
+// Cobranza por ruta y periodo (hora México) para la gráfica de Cortes. Solo admin.
+// El admin elige dónde empieza cada periodo:
+//   semana   → dia_semana (0=domingo … 6=sábado; default lunes)
+//   quincena → dia (1–13): quincenas que empiezan el día `dia` y el `dia+15` (default 1 y 16)
+//   mes      → dia (1–28): del día `dia` al día anterior del mes siguiente
+//   bimestre → dia (1–28): igual que mes, en pares ene–feb, mar–abr…
+// Ruta = la del cliente (actual). Misma regla que los cortes: no cuenta
+// enganches, descuentos, ajustes ni abonos no reportados.
+const MAX_PERIODOS = { semana: 52, quincena: 48, mes: 36, bimestre: 24 }
+const isoUTC = (y, m, d) => new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10)
+
+// Inicio del periodo que contiene `iso`, y el inicio del siguiente
+function inicioPeriodo(iso, periodo, op) {
+  const [y, m, d] = iso.split('-').map(Number)
+  if (periodo === 'semana') return sumarDiasISO(iso, -((diaSemanaISO(iso) - op.diaSemana + 7) % 7))
+  if (periodo === 'quincena') {
+    const a = op.dia, b = op.dia + 15
+    return d >= b ? isoUTC(y, m, b) : d >= a ? isoUTC(y, m, a) : isoUTC(y, m - 1, b)
+  }
+  const mesIni = d >= op.dia ? [y, m] : [m === 1 ? y - 1 : y, m === 1 ? 12 : m - 1]
+  if (periodo === 'mes') return isoUTC(mesIni[0], mesIni[1], op.dia)
+  return isoUTC(mesIni[0], Math.floor((mesIni[1] - 1) / 2) * 2 + 1, op.dia)
+}
+function periodoSiguiente(iso, periodo, op) {
+  const [y, m, d] = iso.split('-').map(Number)
+  if (periodo === 'semana') return sumarDiasISO(iso, 7)
+  if (periodo === 'quincena') return d === op.dia ? isoUTC(y, m, op.dia + 15) : isoUTC(y, m + 1, op.dia)
+  return isoUTC(y, m + (periodo === 'mes' ? 1 : 2), op.dia)
+}
+function periodoAnterior(iso, periodo, op) {
+  const [y, m, d] = iso.split('-').map(Number)
+  if (periodo === 'semana') return sumarDiasISO(iso, -7)
+  if (periodo === 'quincena') return d === op.dia ? isoUTC(y, m - 1, op.dia + 15) : isoUTC(y, m, op.dia)
+  return isoUTC(y, m - (periodo === 'mes' ? 1 : 2), op.dia)
+}
+// Misma regla que inicioPeriodo, en SQL sobre f = fecha local (date)
+function sqlPeriodo(periodo, op) {
+  // op.dia / op.diaSemana ya vienen validados como enteros chicos: se escriben
+  // como literales (con parámetros, Postgres los toma como bigint y no casan)
+  const n = v => Prisma.raw(String(parseInt(v)))
+  const dd = Prisma.sql`EXTRACT(DAY FROM f)::int`
+  const dias = v => Prisma.sql`interval '1 day' * ${n(v)}`
+  const mesIni = Prisma.sql`(CASE WHEN ${dd} >= ${n(op.dia)} THEN date_trunc('month', f) ELSE date_trunc('month', f) - interval '1 month' END)`
+  if (periodo === 'semana') return Prisma.sql`(f - ((EXTRACT(DOW FROM f)::int - ${n(op.diaSemana)} + 7) % 7))`
+  if (periodo === 'quincena') return Prisma.sql`(CASE WHEN ${dd} >= ${n(op.dia + 15)} THEN date_trunc('month', f) + ${dias(op.dia + 14)}
+    WHEN ${dd} >= ${n(op.dia)} THEN date_trunc('month', f) + ${dias(op.dia - 1)}
+    ELSE date_trunc('month', f) - interval '1 month' + ${dias(op.dia + 14)} END)`
+  if (periodo === 'mes') return Prisma.sql`(${mesIni} + ${dias(op.dia - 1)})`
+  return Prisma.sql`(make_date(EXTRACT(YEAR FROM ${mesIni})::int, ((EXTRACT(MONTH FROM ${mesIni})::int - 1) / 2) * 2 + 1, ${n(op.dia)}))`
+}
+
+router.get('/grafica-rutas', auth, async (req, res) => {
+  try {
+    if (req.usuario.rol !== 'administrador') {
+      return res.status(403).json({ error: 'Solo el administrador puede ver la gráfica' })
+    }
+    const periodo = MAX_PERIODOS[req.query.periodo] ? req.query.periodo : 'semana'
+    const n = Math.min(MAX_PERIODOS[periodo], Math.max(3, parseInt(req.query.n) || 12))
+    const ds = parseInt(req.query.dia_semana)
+    const op = {
+      diaSemana: ds >= 0 && ds <= 6 ? ds : 1,
+      dia: Math.min(periodo === 'quincena' ? 13 : 28, Math.max(1, parseInt(req.query.dia) || 1)),
+    }
+    const actual = inicioPeriodo(fechaMexicoISO(), periodo, op)
+    const lista = [actual]
+    while (lista.length < n) lista.unshift(periodoAnterior(lista[0], periodo, op))
+    // fin = día anterior al inicio del siguiente periodo
+    const fines = lista.map(ini => sumarDiasISO(periodoSiguiente(ini, periodo, op), -1))
+    const filas = await prisma.$queryRaw`
+      WITH x AS (
+        SELECT COALESCE(NULLIF(TRIM(UPPER(cl.ruta)), ''), 'SIN RUTA') AS ruta,
+               (p.fecha_pago - interval '6 hours')::date AS f,
+               p.monto_pago, p.id_cuenta
+        FROM pagos p
+        JOIN cuentas c ON c.id_cuenta = p.id_cuenta
+        JOIN clientes cl ON cl.id_cliente = c.id_cliente
+        WHERE p.fecha_pago >= ${inicioDiaMexico(lista[0])}
+          AND p.tipo_pago::text NOT IN (${Prisma.join(TIPOS_PAGO_NO_COBRANZA)})
+      )
+      SELECT ruta,
+             to_char(${sqlPeriodo(periodo, op)}, 'YYYY-MM-DD') AS semana,
+             SUM(monto_pago)::float AS monto,
+             COUNT(*)::int AS pagos,
+             COUNT(DISTINCT id_cuenta)::int AS cuentas
+      FROM x
+      GROUP BY 1, 2
+      ORDER BY 1, 2`
+    // "semana(s)" se conserva como nombre de campo: es el inicio de cada periodo
+    res.json({ periodo, dia_semana: op.diaSemana, dia: op.dia, semanas: lista, fines, semana_actual: actual, filas })
+  } catch (error) {
+    res.status(500).json({ error: 'Error al obtener la gráfica', detalle: error.message })
+  }
+})
+
 router.get('/cobrador/resumen/:id_cobrador', auth, async (req, res) => {
   try {
     // Un cobrador solo puede ver su propio resumen

@@ -4,6 +4,7 @@ import api from '../../api'
 import Layout from '../../components/Layout'
 import { imprimirTicketCorteCobrador } from '../../components/TicketCorteCobrador'
 import TabDepositos from './TabDepositos.jsx'
+import TabGraficaRutas from './TabGraficaRutas.jsx'
 
 const fmt = n => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(n || 0)
 const fmtFecha = f => f ? new Date(f).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City' }) : '—'
@@ -1123,7 +1124,7 @@ export default function Cortes() {
 
         {/* Tabs — el de vendedor solo para admin/supervisor */}
         {puedeVerVendedor && (
-          <div className="flex gap-1 bg-gray-100 rounded-lg p-1 w-fit">
+          <div className="flex flex-wrap gap-1 bg-gray-100 rounded-lg p-1 w-fit">
             <button
               onClick={() => setTab('cobrador')}
               className={`px-4 py-2 text-sm rounded-md font-medium transition ${
@@ -1150,12 +1151,21 @@ export default function Cortes() {
                 🏦 Depósitos
               </button>
             )}
+            {puedeVerDepositos && <button
+              onClick={() => setTab('grafica')}
+              className={`px-4 py-2 text-sm rounded-md font-medium transition ${
+                tab === 'grafica' ? 'bg-white shadow text-blue-700' : 'text-gray-600 hover:text-gray-800'
+              }`}
+            >
+              📈 Gráfica rutas
+            </button>}
           </div>
         )}
 
         {(tab === 'cobrador' || !puedeVerVendedor) && <TabCobrador usuario={usuario} />}
         {tab === 'vendedor' && puedeVerVendedor && <TabVendedor />}
         {tab === 'depositos' && puedeVerDepositos && <TabDepositos />}
+        {tab === 'grafica' && puedeVerDepositos && <TabGraficaRutas />}
       </div>
     </Layout>
   )
