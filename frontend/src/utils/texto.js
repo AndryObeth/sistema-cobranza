@@ -8,12 +8,19 @@ export function sinAcentos(s) {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
+    .replace(/\s+/g, ' ')
     .trim()
 }
 
 // Contiene `termino`, ignorando acentos y mayusculas.
+// Con varias palabras basta que esten todas, en cualquier orden
+// ("alejo genoveva" encuentra "Genoveva  Alejo Guerra").
 export function incluyeTexto(texto, termino) {
-  return sinAcentos(texto).includes(sinAcentos(termino))
+  const t = sinAcentos(texto)
+  const q = sinAcentos(termino)
+  if (t.includes(q)) return true
+  const palabras = q.split(' ').filter(Boolean)
+  return palabras.length > 1 && palabras.every(p => t.includes(p))
 }
 
 // Empieza con `termino`, ignorando acentos y mayusculas.

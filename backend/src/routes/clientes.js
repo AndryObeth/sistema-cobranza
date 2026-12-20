@@ -278,7 +278,7 @@ router.post('/', auth, async (req, res) => {
 
     const data = {
       numero_expediente,
-      nombre:                  b.nombre                  || '',
+      nombre:                  String(b.nombre || '').replace(/\s+/g, ' ').trim(),
       alias:                   b.alias                   || null,
       telefono:                b.telefono                || null,
       municipio:               b.municipio               || null,
@@ -636,7 +636,7 @@ router.put('/:id', auth, async (req, res) => {
     const b = req.body
 
     const data = {
-      nombre:                  b.nombre                  || '',
+      nombre:                  String(b.nombre || '').replace(/\s+/g, ' ').trim(),
       alias:                   b.alias                   || null,
       telefono:                b.telefono                || null,
       municipio:               b.municipio               || null,
