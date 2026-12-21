@@ -202,6 +202,22 @@ export function encolarArqueo(datos) {
   return operacion
 }
 
+// Reporte de devolución (Cobranza). Lleva idempotency_key.
+export function encolarDevolucion(datos) {
+  const queue = getQueue()
+  const operacion = {
+    id:           crypto.randomUUID(),
+    tipo:         'POST_DEVOLUCION',
+    datos, // { id_cuenta, motivo, comentario, idempotency_key, _meta }
+    timestamp:    Date.now(),
+    sincronizado: false,
+    error:        null,
+  }
+  queue.push(operacion)
+  saveQueue(queue)
+  return operacion
+}
+
 // ── Sincronizar la cola completa ──────────────────────────────────────────────
 
 // Envía UNA operación de la cola. Devuelve { sincronizado, error, errorEsDeRed }.
@@ -233,6 +249,9 @@ async function enviarOperacion(op) {
       await api.post(`/cuentas/${id_cuenta}/verificacion/${accion}`, { aprobar, notas }, { timeout: 20000 })
     } else if (op.tipo === 'PUT_ARQUEO') {
       await api.put(`/auditorias/${op.datos.id_auditoria}/registrar`, op.datos.payload, { timeout: 30000 })
+    } else if (op.tipo === 'POST_DEVOLUCION') {
+      const { _meta, ...payload } = op.datos
+      await api.post('/devoluciones', payload, { timeout: 20000 })
     } else if (op.tipo === 'POST_LIQUIDACION_ANTICIPADA') {
       const { id_cuenta, idempotency_key, origen_pago } = op.datos
       await api.post(`/cuentas/${id_cuenta}/liquidar-anticipado`, { idempotency_key, origen_pago }, { timeout: 20000 })

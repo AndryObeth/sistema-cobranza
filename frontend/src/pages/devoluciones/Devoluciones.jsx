@@ -1,0 +1,391 @@
+import { useState, useEffect, useMemo } from 'react'
+import Layout from '../../components/Layout.jsx'
+import api from '../../api.js'
+import { incluyeTexto, empiezaCon } from '../../utils/texto.js'
+import { imprimirControlDevoluciones } from '../../utils/controlDevoluciones.js'
+
+// Control de devoluciones (solo admin). El cobrador/supervisor la reporta en
+// Cobranza (la cuenta se cancela al instante); aquí se sigue hasta que la
+// mercancía regresa: quién tiene la tarjeta (jefe de grupo), con qué promotor,
+// cuántos días lleva, y se imprime el formato para firmar.
+
+const fmt = (n) => `$${parseFloat(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`
+const hoyISO = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' })
+const fmtFecha = f => f ? new Date(f).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'short', year: 'numeric' }) : '—'
+const DIA_MS = 86400000
+const diasDesde = f => Math.max(0, Math.floor((Date.now() - new Date(f).getTime()) / DIA_MS))
+
+const TABS = [
+  { id: 'pendiente',  label: 'Pendientes' },
+  { id: 'recibida',   label: 'Recibidas' },
+  { id: 'no_procede', label: 'No procedieron' },
+  { id: 'todas',      label: 'Todas' },
+]
+const MERCANCIA = { completa: '✅ Completa', incompleta: '⚠️ Incompleta', danada: '🔧 Dañada' }
+const ESTADO_CHIP = {
+  pendiente:  'bg-orange-100 text-orange-700',
+  recibida:   'bg-green-100 text-green-700',
+  no_procede: 'bg-gray-200 text-gray-600',
+}
+const ESTADO_TXT = { pendiente: 'Pendiente', recibida: 'Recibida', no_procede: 'No procedió' }
+
+function chipDias(d) {
+  if (d >= 7) return 'bg-red-600 text-white'
+  if (d >= 3) return 'bg-amber-100 text-amber-800'
+  return 'bg-gray-100 text-gray-600'
+}
+
+export default function Devoluciones() {
+  const [lista, setLista] = useState([])
+  const [usuarios, setUsuarios] = useState([])
+  const [cargando, setCargando] = useState(true)
+  const [error, setError] = useState('')
+  const [tab, setTab] = useState('pendiente')
+  const [busqueda, setBusqueda] = useState('')
+  const [filtroJefe, setFiltroJefe] = useState('')
+  const [recibiendo, setRecibiendo] = useState(null)
+  const [noProcede, setNoProcede] = useState(null)
+  const [guardandoAsignacion, setGuardandoAsignacion] = useState(null)
+
+  const cargar = async () => {
+    setError('')
+    try {
+      const r = await api.get('/devoluciones', { params: { estado: 'todas' }, timeout: 20000 })
+      setLista(r.data)
+    } catch (e) {
+      setError(e.response?.data?.error || 'No se pudieron cargar las devoluciones')
+    } finally {
+      setCargando(false)
+    }
+  }
+
+  useEffect(() => {
+    cargar()
+    api.get('/usuarios').then(r => setUsuarios(r.data)).catch(() => {})
+  }, [])
+
+  const avisarCambio = () => window.dispatchEvent(new Event('devoluciones-actualizadas'))
+
+  const jefes = useMemo(() => usuarios.filter(u => u.rol === 'jefe_camioneta' && u.activo !== false), [usuarios])
+  const promotores = useMemo(() => usuarios.filter(u => ['vendedor', 'jefe_camioneta'].includes(u.rol) && u.activo !== false), [usuarios])
+
+  // Jefes que aparecen en la lista (para el filtro), aunque ya estén inactivos
+  const jefesEnLista = useMemo(() => {
+    const m = new Map()
+    lista.forEach(d => { if (d.jefe_grupo) m.set(d.jefe_grupo.id_usuario, d.jefe_grupo.nombre.trim()) })
+    return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1], 'es'))
+  }, [lista])
+
+  const filtradas = useMemo(() => {
+    const q = busqueda.trim()
+    return lista.filter(d => {
+      if (tab !== 'todas' && d.estado !== tab) return false
+      if (filtroJefe === 'sin' && d.jefe_grupo) return false
+      if (filtroJefe && filtroJefe !== 'sin' && String(d.jefe_grupo?.id_usuario) !== filtroJefe) return false
+      if (!q) return true
+      return (/\d/.test(q) && empiezaCon(d.numero_cuenta, q)) ||
+        incluyeTexto(d.nombre_cliente, q) || incluyeTexto(d.producto, q) || incluyeTexto(d.direccion, q)
+    }).sort((a, b) => a.estado === 'pendiente' && b.estado === 'pendiente'
+      ? new Date(a.fecha_ingreso) - new Date(b.fecha_ingreso)   // pendientes: la más vieja primero
+      : new Date(b.fecha_ingreso) - new Date(a.fecha_ingreso))
+  }, [lista, tab, filtroJefe, busqueda])
+
+  const conteo = useMemo(() => {
+    const c = { pendiente: 0, recibida: 0, no_procede: 0, todas: lista.length, atrasadas: 0 }
+    lista.forEach(d => {
+      c[d.estado]++
+      if (d.estado === 'pendiente' && diasDesde(d.fecha_ingreso) >= 7) c.atrasadas++
+    })
+    return c
+  }, [lista])
+
+  const asignar = async (d, campo, valor) => {
+    setGuardandoAsignacion(d.id_devolucion)
+    try {
+      const r = await api.put(`/devoluciones/${d.id_devolucion}`, { [campo]: valor || null }, { timeout: 15000 })
+      setLista(prev => prev.map(x => x.id_devolucion === d.id_devolucion ? r.data : x))
+    } catch (e) {
+      alertaError(e.response?.data?.error || 'No se pudo guardar')
+    } finally {
+      setGuardandoAsignacion(null)
+    }
+  }
+  const [mensaje, setMensaje] = useState('')
+  const alertaError = (m) => { setMensaje(m); setTimeout(() => setMensaje(''), 5000) }
+
+  const imprimir = async () => {
+    const partes = [TABS.find(t => t.id === tab)?.label]
+    if (filtroJefe === 'sin') partes.push('Sin jefe de grupo')
+    else if (filtroJefe) partes.push(`Jefe de grupo: ${jefesEnLista.find(([id]) => String(id) === filtroJefe)?.[1] || ''}`)
+    try {
+      await imprimirControlDevoluciones(filtradas, { subtitulo: partes.join(' · ') })
+    } catch {
+      alertaError('El navegador bloqueó la ventana de impresión; permite las ventanas emergentes')
+    }
+  }
+
+  return (
+    <Layout>
+      <div className="p-4 sm:p-6 max-w-5xl mx-auto">
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-800">📦 Devoluciones</h1>
+            <p className="text-sm text-gray-500">
+              {conteo.pendiente} pendiente(s) de recoger
+              {conteo.atrasadas > 0 && <span className="text-red-600 font-semibold"> · {conteo.atrasadas} con 7 días o más</span>}
+            </p>
+          </div>
+          <button onClick={imprimir} disabled={filtradas.length === 0}
+            className="bg-gray-800 hover:bg-gray-900 disabled:bg-gray-300 text-white text-sm font-semibold px-4 py-2 rounded-lg">
+            🖨️ Imprimir control
+          </button>
+        </div>
+
+        <p className="text-xs text-gray-500 mb-3">
+          Las reportan cobradores y supervisores desde Cobranza (botón "📦 Devolución" en la cuenta). Al reportarla la cuenta se cancela y deja de salir en cobranza; los abonos se quedan como están.
+        </p>
+
+        {/* Pestañas */}
+        <div className="flex flex-wrap gap-1.5 mb-3">
+          {TABS.map(t => (
+            <button key={t.id} onClick={() => setTab(t.id)}
+              className={`px-3 py-1.5 rounded-full text-sm font-medium border transition ${tab === t.id ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'}`}>
+              {t.label} <span className={tab === t.id ? 'text-blue-100' : 'text-gray-400'}>{conteo[t.id]}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* Filtros */}
+        <div className="flex flex-col sm:flex-row gap-2 mb-4">
+          <input value={busqueda} onChange={e => setBusqueda(e.target.value)} placeholder="Buscar cuenta, cliente, producto o dirección…"
+            className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          <select value={filtroJefe} onChange={e => setFiltroJefe(e.target.value)}
+            className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white">
+            <option value="">Todos los jefes de grupo</option>
+            {jefesEnLista.map(([id, nombre]) => <option key={id} value={String(id)}>{nombre}</option>)}
+            <option value="sin">Sin jefe de grupo</option>
+          </select>
+        </div>
+
+        {mensaje && <p className="mb-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{mensaje}</p>}
+        {error && <p className="mb-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+
+        {cargando ? (
+          <p className="text-center text-gray-400 py-10">Cargando…</p>
+        ) : filtradas.length === 0 ? (
+          <p className="text-center text-gray-400 py-10 bg-white rounded-xl border">No hay devoluciones {tab !== 'todas' ? `en "${TABS.find(t => t.id === tab)?.label}"` : ''}</p>
+        ) : (
+          <div className="space-y-3">
+            {filtradas.map(d => {
+              const dias = diasDesde(d.fecha_ingreso)
+              const pendiente = d.estado === 'pendiente'
+              return (
+                <div key={d.id_devolucion} className={`bg-white rounded-xl border p-4 ${pendiente && dias >= 7 ? 'border-red-300' : 'border-gray-200'}`}>
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
+                    <span className="font-mono font-bold text-blue-700">{d.numero_cuenta}</span>
+                    <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${ESTADO_CHIP[d.estado]}`}>{ESTADO_TXT[d.estado]}</span>
+                    {pendiente && (
+                      <span className={`text-xs px-2 py-0.5 rounded-full font-semibold ${chipDias(dias)}`}>
+                        {dias === 0 ? 'hoy' : `${dias} día${dias === 1 ? '' : 's'}`}
+                      </span>
+                    )}
+                    <span className="text-xs text-gray-400 ml-auto">Folio {String(d.id_devolucion).padStart(4, '0')}</span>
+                  </div>
+                  <p className="font-semibold text-gray-800">{d.nombre_cliente}</p>
+                  {d.direccion && <p className="text-xs text-gray-500">{d.direccion}</p>}
+
+                  <div className="mt-2 text-sm text-gray-700">
+                    <p><span className="text-gray-500">Producto:</span> {d.producto}</p>
+                    <p><span className="text-gray-500">Motivo:</span> {d.motivo}{d.comentario ? ` — ${d.comentario}` : ''}</p>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      Saldo al reportar {fmt(d.saldo_al_reportar)} · Reportó {d.reporta?.nombre?.trim()} · Ingreso {fmtFecha(d.fecha_ingreso)}
+                    </p>
+                  </div>
+
+                  <div className="mt-3 grid sm:grid-cols-2 gap-2">
+                    <label className="text-xs text-gray-500">
+                      Jefe de grupo
+                      {pendiente ? (
+                        <select value={d.jefe_grupo?.id_usuario || ''} disabled={guardandoAsignacion === d.id_devolucion}
+                          onChange={e => asignar(d, 'id_jefe_grupo', e.target.value)}
+                          className={`mt-0.5 w-full border rounded-lg px-2 py-1.5 text-sm bg-white text-gray-800 ${d.jefe_grupo ? 'border-gray-300' : 'border-amber-400 bg-amber-50'}`}>
+                          <option value="">— Sin asignar —</option>
+                          {d.jefe_grupo && !jefes.some(j => j.id_usuario === d.jefe_grupo.id_usuario) && (
+                            <option value={d.jefe_grupo.id_usuario}>{d.jefe_grupo.nombre.trim()}</option>
+                          )}
+                          {jefes.map(j => <option key={j.id_usuario} value={j.id_usuario}>{j.nombre.trim()}</option>)}
+                        </select>
+                      ) : <p className="text-sm text-gray-800">{d.jefe_grupo?.nombre?.trim() || '—'}</p>}
+                    </label>
+                    <label className="text-xs text-gray-500">
+                      Promotor
+                      {pendiente ? (
+                        <select value={d.promotor?.id_usuario || ''} disabled={guardandoAsignacion === d.id_devolucion}
+                          onChange={e => asignar(d, 'id_promotor', e.target.value)}
+                          className="mt-0.5 w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white text-gray-800">
+                          <option value="">— Sin asignar —</option>
+                          {d.promotor && !promotores.some(p => p.id_usuario === d.promotor.id_usuario) && (
+                            <option value={d.promotor.id_usuario}>{d.promotor.nombre.trim()}</option>
+                          )}
+                          {promotores.map(p => <option key={p.id_usuario} value={p.id_usuario}>{p.nombre.trim()}</option>)}
+                        </select>
+                      ) : <p className="text-sm text-gray-800">{d.promotor?.nombre?.trim() || '—'}</p>}
+                    </label>
+                  </div>
+
+                  {d.estado === 'recibida' && (
+                    <div className="mt-3 bg-green-50 border border-green-200 rounded-lg p-2.5 text-sm text-green-800">
+                      Mercancía recibida el <b>{fmtFecha(d.fecha_salida)}</b> · {MERCANCIA[d.estado_mercancia] || d.estado_mercancia}
+                      {d.notas_cierre && <span className="block text-xs mt-0.5">{d.notas_cierre}</span>}
+                      <span className="block text-xs text-green-700/80 mt-0.5">Registró {d.cerro?.nombre?.trim()}</span>
+                    </div>
+                  )}
+                  {d.estado === 'no_procede' && (
+                    <div className="mt-3 bg-gray-50 border border-gray-200 rounded-lg p-2.5 text-sm text-gray-700">
+                      No procedió ({fmtFecha(d.fecha_salida)}): {d.notas_cierre}
+                      <span className="block text-xs text-gray-500 mt-0.5">La cuenta se reactivó · {d.cerro?.nombre?.trim()}</span>
+                    </div>
+                  )}
+
+                  {pendiente && (
+                    <div className="mt-3 flex flex-wrap justify-end gap-2">
+                      <button onClick={() => setNoProcede(d)}
+                        className="text-xs border border-gray-300 text-gray-600 hover:bg-gray-50 px-3 py-1.5 rounded-lg font-medium">
+                        ↩ No procede
+                      </button>
+                      <button onClick={() => setRecibiendo(d)}
+                        className="text-xs bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-lg font-semibold">
+                        ✅ Mercancía recibida
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      {recibiendo && (
+        <ModalRecibir dev={recibiendo} onCerrar={() => setRecibiendo(null)}
+          onListo={(act) => { setLista(prev => prev.map(x => x.id_devolucion === act.id_devolucion ? act : x)); setRecibiendo(null); avisarCambio() }} />
+      )}
+      {noProcede && (
+        <ModalNoProcede dev={noProcede} onCerrar={() => setNoProcede(null)}
+          onListo={(act) => { setLista(prev => prev.map(x => x.id_devolucion === act.id_devolucion ? act : x)); setNoProcede(null); avisarCambio() }} />
+      )}
+    </Layout>
+  )
+}
+
+function Modal({ titulo, sub, children, pie }) {
+  return (
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md">
+        <div className="p-5 border-b">
+          <h3 className="text-base font-bold text-gray-800">{titulo}</h3>
+          {sub && <p className="text-sm text-gray-500 mt-0.5">{sub}</p>}
+        </div>
+        <div className="p-5 space-y-4">{children}</div>
+        <div className="p-5 border-t flex justify-end gap-3">{pie}</div>
+      </div>
+    </div>
+  )
+}
+
+function ModalRecibir({ dev, onCerrar, onListo }) {
+  const ingreso = new Date(dev.fecha_ingreso).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' })
+  const [fecha, setFecha] = useState(hoyISO())
+  const [mercancia, setMercancia] = useState('completa')
+  const [notas, setNotas] = useState('')
+  const [guardando, setGuardando] = useState(false)
+  const [error, setError] = useState('')
+  const faltaNota = mercancia !== 'completa' && !notas.trim()
+
+  const guardar = async () => {
+    setGuardando(true); setError('')
+    try {
+      const r = await api.put(`/devoluciones/${dev.id_devolucion}/recibir`, { fecha_salida: fecha, estado_mercancia: mercancia, notas }, { timeout: 15000 })
+      onListo(r.data)
+    } catch (e) {
+      setError(e.response?.data?.error || 'No se pudo guardar')
+      setGuardando(false)
+    }
+  }
+
+  return (
+    <Modal titulo="✅ Mercancía recibida" sub={<><span className="font-mono text-blue-600">{dev.numero_cuenta}</span> · {dev.nombre_cliente}</>}
+      pie={<>
+        <button onClick={onCerrar} disabled={guardando} className="px-4 py-2 text-sm text-gray-600">Volver</button>
+        <button onClick={guardar} disabled={guardando || faltaNota || !fecha}
+          className="px-5 py-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-300 text-white text-sm font-semibold rounded-lg">
+          {guardando ? 'Guardando…' : 'Registrar salida'}
+        </button>
+      </>}>
+      <p className="text-sm text-gray-700"><span className="text-gray-500">Producto:</span> {dev.producto}</p>
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Fecha de salida</label>
+        <input type="date" value={fecha} min={ingreso} max={hoyISO()} onChange={e => setFecha(e.target.value)}
+          className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" />
+      </div>
+      <div>
+        <p className="text-sm font-medium text-gray-700 mb-1">¿Cómo llegó la mercancía?</p>
+        <div className="grid grid-cols-3 gap-2">
+          {Object.entries(MERCANCIA).map(([k, v]) => (
+            <button key={k} type="button" onClick={() => setMercancia(k)}
+              className={`text-xs py-2 rounded-lg border font-medium ${mercancia === k ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-300'}`}>
+              {v}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Notas {mercancia === 'completa' ? <span className="text-gray-400 font-normal">(opcional)</span> : <span className="text-red-500">* qué falta o qué daño tiene</span>}
+        </label>
+        <textarea value={notas} onChange={e => setNotas(e.target.value)} rows={2}
+          className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm resize-none" />
+      </div>
+      <p className="text-xs text-gray-500">Recuerda firmar la salida en el formato impreso.</p>
+      {error && <p className="text-sm text-red-700 bg-red-50 rounded-lg px-3 py-2">{error}</p>}
+    </Modal>
+  )
+}
+
+function ModalNoProcede({ dev, onCerrar, onListo }) {
+  const [notas, setNotas] = useState('')
+  const [guardando, setGuardando] = useState(false)
+  const [error, setError] = useState('')
+
+  const guardar = async () => {
+    setGuardando(true); setError('')
+    try {
+      const r = await api.put(`/devoluciones/${dev.id_devolucion}/no-procede`, { notas }, { timeout: 15000 })
+      onListo(r.data)
+    } catch (e) {
+      setError(e.response?.data?.error || 'No se pudo guardar')
+      setGuardando(false)
+    }
+  }
+
+  return (
+    <Modal titulo="↩ La devolución no procede" sub={<><span className="font-mono text-blue-600">{dev.numero_cuenta}</span> · {dev.nombre_cliente}</>}
+      pie={<>
+        <button onClick={onCerrar} disabled={guardando} className="px-4 py-2 text-sm text-gray-600">Volver</button>
+        <button onClick={guardar} disabled={guardando || !notas.trim()}
+          className="px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white text-sm font-semibold rounded-lg">
+          {guardando ? 'Guardando…' : 'Reactivar cuenta'}
+        </button>
+      </>}>
+      <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 text-sm text-blue-800">
+        El cliente se queda con el producto. La cuenta vuelve a quedar <b>{dev.estado_cuenta_anterior}</b> con su saldo de {fmt(dev.saldo_al_reportar)} y le vuelve a salir al cobrador.
+      </div>
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">¿Por qué no procede? *</label>
+        <textarea value={notas} onChange={e => setNotas(e.target.value)} rows={2} placeholder="Ej. el cliente decidió quedárselo y sigue pagando"
+          className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm resize-none" />
+      </div>
+      {error && <p className="text-sm text-red-700 bg-red-50 rounded-lg px-3 py-2">{error}</p>}
+    </Modal>
+  )
+}

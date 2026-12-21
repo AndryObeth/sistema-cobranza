@@ -22,6 +22,7 @@ const Mayoristas  = lazy(() => import('./pages/mayoristas/Mayoristas.jsx'))
 const PrestamosEmpleados = lazy(() => import('./pages/prestamosEmpleados/PrestamosEmpleados.jsx'))
 const Verificacion = lazy(() => import('./pages/verificacion/Verificacion.jsx'))
 const Supervision  = lazy(() => import('./pages/supervision/Supervision.jsx'))
+const Devoluciones = lazy(() => import('./pages/devoluciones/Devoluciones.jsx'))
 
 function CargandoPagina() {
   return (
@@ -60,6 +61,7 @@ function AppRoutes() {
         <Route path="/listado"     element={<RutaProtegida roles={['administrador']}><Listado /></RutaProtegida>} />
         <Route path="/primera-visita" element={<RutaProtegida roles={['administrador', 'supervisor_cobranza']}><Verificacion /></RutaProtegida>} />
         <Route path="/supervision" element={<RutaProtegida roles={['administrador', 'supervisor_cobranza']}><Supervision /></RutaProtegida>} />
+        <Route path="/devoluciones" element={<RutaProtegida roles={['administrador']}><Devoluciones /></RutaProtegida>} />
         <Route path="/lista-negra" element={<RutaProtegida><ListaNegra /></RutaProtegida>} />
         <Route path="/mayoristas" element={<RutaProtegida roles={['administrador']}><Mayoristas /></RutaProtegida>} />
         <Route path="/prestamos-empleados" element={<RutaProtegida roles={['administrador']}><PrestamosEmpleados /></RutaProtegida>} />

@@ -41,6 +41,8 @@ const RELACIONES = {
   abonos_nr_como_cobrador: 'abonos no reportados',
   abonos_nr_registrados: 'abonos no reportados registrados',
   abonos_nr_resueltos: 'abonos no reportados resueltos',
+  devoluciones_reportadas: 'devoluciones reportadas', devoluciones_como_jefe: 'devoluciones (jefe de grupo)',
+  devoluciones_como_promotor: 'devoluciones (promotor)', devoluciones_cerradas: 'devoluciones cerradas',
 }
 
 // GET /api/usuarios — listar todos (activos e inactivos); ?rol=vendedor para filtrar

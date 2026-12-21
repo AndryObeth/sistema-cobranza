@@ -30,6 +30,7 @@ app.use('/api/prestamos-empleados', require('./routes/prestamosEmpleados'))
 app.use('/api/depositos', require('./routes/depositos'))
 app.use('/api/abonos-no-reportados', require('./routes/abonosNoReportados'))
 app.use('/api/auditorias', require('./routes/auditorias'))
+app.use('/api/devoluciones', require('./routes/devoluciones'))
 
 app.get('/', (req, res) => {
   res.json({ mensaje: 'Sistema cobranza activo ✅' })

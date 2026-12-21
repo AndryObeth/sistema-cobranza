@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import Layout from '../../components/Layout.jsx'
 import { useAuth } from '../../context/AuthContext.jsx'
 import api from '../../api.js'
-import { encolarPago, encolarVisita, encolarCambioDia, encolarUbicacion, encolarLiquidacionAnticipada, getQueue } from '../../utils/offlineQueue.js'
+import { encolarPago, encolarVisita, encolarCambioDia, encolarUbicacion, encolarLiquidacionAnticipada, encolarDevolucion, getQueue } from '../../utils/offlineQueue.js'
 import { calcularElegibilidadLiquidacionAnticipadaLocal } from '../../utils/liquidacionAnticipada.js'
 import { encodePlusCode, decodePlusCode, normalizePlusCode } from '../../utils/plusCode.js'
 import { sinAcentos, incluyeTexto, empiezaCon } from '../../utils/texto.js'
@@ -699,6 +699,15 @@ export default function Cobranza() {
   const [enviarMP, setEnviarMP]                     = useState(false)
   const [guardandoCancelacion, setGuardandoCancelacion] = useState(false)
   const [errorCancelacion, setErrorCancelacion]     = useState('')
+
+  // Reportar devolución (cobrador, supervisor, admin): la cuenta se cancela y
+  // entra a Devoluciones para darle seguimiento hasta que regrese la mercancía.
+  const [modalDevolucion, setModalDevolucion]           = useState(false)
+  const [motivoDevolucion, setMotivoDevolucion]         = useState('')
+  const [comentarioDevolucion, setComentarioDevolucion] = useState('')
+  const [guardandoDevolucion, setGuardandoDevolucion]   = useState(false)
+  const [errorDevolucion, setErrorDevolucion]           = useState('')
+  const [devolucionReportada, setDevolucionReportada]   = useState(null) // null | 'ok' | 'offline'
 
   // Corrección de ubicación desde campo
   const [panelUbicacion, setPanelUbicacion]   = useState(false)
@@ -1738,6 +1747,55 @@ export default function Cobranza() {
     } finally {
       setGuardandoCancelacion(false)
     }
+  }
+
+  const abrirDevolucion = () => {
+    setMotivoDevolucion('')
+    setComentarioDevolucion('')
+    setErrorDevolucion('')
+    setDevolucionReportada(null)
+    setModalDevolucion(true)
+  }
+
+  const handleReportarDevolucion = async () => {
+    if (!motivoDevolucion) { setErrorDevolucion('Selecciona el motivo'); return }
+    if (motivoDevolucion === 'Otro' && !comentarioDevolucion.trim()) { setErrorDevolucion('Escribe el motivo en el comentario'); return }
+    setGuardandoDevolucion(true)
+    setErrorDevolucion('')
+    const id_cuenta = cuentaSeleccionada.id_cuenta
+    const payload = {
+      id_cuenta,
+      motivo: motivoDevolucion,
+      comentario: comentarioDevolucion.trim(),
+      idempotency_key: crypto.randomUUID(),
+    }
+    const quitarDeLista = () => setCuentas(prev => prev.filter(c => c.id_cuenta !== id_cuenta))
+    const encolar = () => {
+      encolarDevolucion({ ...payload, _meta: {
+        cliente_nombre: cuentaSeleccionada.cliente?.nombre,
+        folio_cuenta:   cuentaSeleccionada.numero_cuenta || cuentaSeleccionada.folio_cuenta,
+      } })
+      quitarDeLista()
+      setDevolucionReportada('offline')
+    }
+    try {
+      if (!navigator.onLine) { encolar(); return }
+      await api.post('/devoluciones', payload, { timeout: 15000 })
+      quitarDeLista()
+      setDevolucionReportada('ok')
+    } catch (err) {
+      if (!err.response) encolar()
+      else setErrorDevolucion(err.response?.data?.error || 'No se pudo reportar la devolución')
+    } finally {
+      setGuardandoDevolucion(false)
+    }
+  }
+
+  const cerrarDevolucion = () => {
+    const reportada = devolucionReportada
+    setModalDevolucion(false)
+    setDevolucionReportada(null)
+    if (reportada) cerrarModal()
   }
 
   const abrirCambiarPlan = async () => {
@@ -2926,6 +2984,20 @@ export default function Cobranza() {
                 </div>
               )}
 
+              {/* Reportar devolución — cobrador, supervisor y admin */}
+              {['cobrador', 'supervisor_cobranza', 'administrador'].includes(usuario?.rol) &&
+                ['activa', 'atraso', 'moroso'].includes(cuentaSeleccionada.estado_cuenta) && (
+                <div className="mt-3 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={abrirDevolucion}
+                    className="text-xs bg-orange-50 text-orange-700 border border-orange-200 px-3 py-1.5 rounded-lg font-medium active:bg-orange-100"
+                  >
+                    📦 Devolución
+                  </button>
+                </div>
+              )}
+
               {/* Acciones admin: Fusionar y Cancelar */}
               {['administrador', 'supervisor_cobranza'].includes(usuario?.rol) && (
                 <div className="mt-3 flex justify-end gap-2">
@@ -3850,6 +3922,95 @@ export default function Cobranza() {
                 )}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ──── MODAL REPORTAR DEVOLUCIÓN ──── */}
+      {modalDevolucion && cuentaSeleccionada && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[60] p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md">
+            <div className="p-5 border-b">
+              <h3 className="text-base font-bold text-gray-800">📦 Reportar devolución</h3>
+              <p className="text-sm text-gray-500 mt-0.5">
+                <span className="font-semibold text-gray-700">{cuentaSeleccionada.cliente?.nombre}</span>
+                {' · '}<span className="font-mono text-blue-600">{cuentaSeleccionada.numero_cuenta || cuentaSeleccionada.folio_cuenta}</span>
+              </p>
+            </div>
+
+            {devolucionReportada ? (
+              <>
+                <div className="p-5 space-y-3">
+                  <div className={`rounded-xl p-3 text-sm ${devolucionReportada === 'ok' ? 'bg-green-50 border border-green-200 text-green-800' : 'bg-amber-50 border border-amber-200 text-amber-800'}`}>
+                    <p className="font-semibold">{devolucionReportada === 'ok' ? '✅ Devolución reportada' : '📴 Guardada sin señal'}</p>
+                    <p className="text-xs mt-0.5">
+                      {devolucionReportada === 'ok'
+                        ? 'La cuenta ya no te sale en cobranza.'
+                        : 'Se enviará sola cuando tengas señal. Ya no te sale en la lista.'}
+                    </p>
+                  </div>
+                  <p className="text-sm text-gray-700">
+                    <b>Entrega la tarjeta física en oficina</b> para que se le pase al jefe de grupo y vaya con el promotor a recoger la mercancía.
+                  </p>
+                </div>
+                <div className="p-5 border-t flex justify-end">
+                  <button onClick={cerrarDevolucion} className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg">
+                    Listo
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="p-5 space-y-4">
+                  <div className="bg-orange-50 border border-orange-200 rounded-xl p-3 text-sm text-orange-800">
+                    <p className="font-semibold mb-0.5">Saldo: {fmt(cuentaSeleccionada.saldo_actual)}</p>
+                    <p className="text-xs">La cuenta se cancela y deja de salir en cobranza. Los abonos se quedan como están.</p>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Motivo *</label>
+                    <select
+                      value={motivoDevolucion}
+                      onChange={e => setMotivoDevolucion(e.target.value)}
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+                    >
+                      <option value="">Selecciona el motivo...</option>
+                      <option>Producto no funciona / defectuoso</option>
+                      <option>No era lo que pidió</option>
+                      <option>Cliente ya no lo quiere</option>
+                      <option>Cliente no puede pagar</option>
+                      <option>Otro</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Comentario {motivoDevolucion === 'Otro' ? <span className="text-red-500">*</span> : <span className="text-gray-400 font-normal">(opcional)</span>}
+                    </label>
+                    <textarea
+                      value={comentarioDevolucion}
+                      onChange={e => setComentarioDevolucion(e.target.value)}
+                      placeholder="Qué dijo el cliente, cuándo se puede recoger..."
+                      rows={2}
+                      className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 resize-none"
+                    />
+                  </div>
+                  {errorDevolucion && (
+                    <p className="text-red-600 text-sm bg-red-50 rounded-lg px-3 py-2">{errorDevolucion}</p>
+                  )}
+                </div>
+                <div className="p-5 border-t flex justify-end gap-3">
+                  <button onClick={() => setModalDevolucion(false)} disabled={guardandoDevolucion} className="px-4 py-2 text-sm text-gray-600 hover:text-gray-800 transition">
+                    Volver
+                  </button>
+                  <button
+                    onClick={handleReportarDevolucion}
+                    disabled={!motivoDevolucion || guardandoDevolucion}
+                    className="px-5 py-2 bg-orange-600 hover:bg-orange-700 disabled:bg-gray-300 text-white text-sm font-semibold rounded-lg transition"
+                  >
+                    {guardandoDevolucion ? 'Enviando...' : 'Reportar devolución'}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

@@ -20,6 +20,7 @@ const menu = [
   { path: '/listado',   label: 'Listado',    icono: '📋', roles: ['administrador'] },
   { path: '/primera-visita', label: 'Primera visita', icono: '🔍', roles: ['administrador', 'supervisor_cobranza'] },
   { path: '/supervision', label: 'Supervisión', icono: '🕵️', roles: ['administrador', 'supervisor_cobranza'] },
+  { path: '/devoluciones', label: 'Devoluciones', icono: '📦', roles: ['administrador'] },
   { path: '/lista-negra', label: 'Lista Negra', icono: '⛔', roles: null },
   { path: '/cortes',      label: 'Cortes',      icono: '✂️',  roles: ['administrador', 'supervisor_cobranza', 'cobrador'] },
   { path: '/usuarios',    label: 'Usuarios',    icono: '👤', roles: ['administrador'] },
@@ -32,6 +33,7 @@ const NOMBRE_OP = {
   POST_PAGO: '💵 Pago', POST_VISITA: '📝 Visita', PUT_DIA: '📅 Día de cobranza', PUT_UBICACION: '📍 Ubicación',
   UBICACION_NOMBRADA: '📍 Ubicación / domicilio', PUT_CLIENTE_COMPLETO: '👤 Datos del cliente', PUT_FRECUENCIA: '🔁 Frecuencia',
   POST_VERIFICACION: '🔍 Primera visita', PUT_ARQUEO: '🕵️ Arqueo de supervisión', POST_LIQUIDACION_ANTICIPADA: '💰 Liquidación anticipada',
+  POST_DEVOLUCION: '📦 Devolución',
 }
 const RESULTADO_ARQUEO = { revisada: 'tarjeta revisada', sin_tarjeta: 'no tiene tarjeta', no_localizado: 'no localizado' }
 function detalleOperacion(op) {
@@ -42,6 +44,7 @@ function detalleOperacion(op) {
   if (m.folio_cuenta) partes.push(`Cuenta ${m.folio_cuenta}`)
   if (op.tipo === 'POST_PAGO' && d.monto_pago != null) partes.push(`$${parseFloat(d.monto_pago).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`)
   if (op.tipo === 'POST_PAGO' && d.id_auditoria) partes.push('abono en supervisión')
+  if (op.tipo === 'POST_DEVOLUCION' && d.motivo) partes.push(d.motivo)
   if (op.tipo === 'PUT_ARQUEO') {
     partes.push(`arqueo #${d.id_auditoria}`)
     if (d.payload?.resultado) partes.push(RESULTADO_ARQUEO[d.payload.resultado] || d.payload.resultado)
@@ -120,6 +123,7 @@ export default function Layout({ children }) {
   const [comentariosNoLeidos, setComentariosNoLeidos] = useState(0)
   const [pendientesVerificacion, setPendientesVerificacion] = useState(0)
   const [pendientesSupervision, setPendientesSupervision] = useState(0)
+  const [pendientesDevolucion, setPendientesDevolucion] = useState(0)
   const [sincProgreso, setSincProgreso] = useState(null) // { hecho, total } | null
 
   const mostrarToast = (mensaje, tipo = 'info') => {
@@ -296,6 +300,21 @@ export default function Layout({ children }) {
     }
   }, [usuario?.rol])
 
+  // Devoluciones pendientes de recoger (solo admin)
+  useEffect(() => {
+    if (usuario?.rol !== 'administrador') return
+    const consultar = () => {
+      api.get('/devoluciones/conteo').then(r => setPendientesDevolucion(r.data.pendientes || 0)).catch(() => {})
+    }
+    consultar()
+    const intervalo = setInterval(consultar, 60000)
+    window.addEventListener('devoluciones-actualizadas', consultar)
+    return () => {
+      clearInterval(intervalo)
+      window.removeEventListener('devoluciones-actualizadas', consultar)
+    }
+  }, [usuario?.rol])
+
   // Reporta la posición GPS del cobrador/supervisor mientras tiene la app
   // abierta, para que el administrador vea "cobradores en vivo" en el Mapa.
   // Solo mientras hay señal y la pestaña está visible en primer plano — no es
@@ -449,6 +468,11 @@ export default function Layout({ children }) {
                     {pendientesSupervision > 9 ? '9+' : pendientesSupervision}
                   </span>
                 )}
+                {item.path === '/devoluciones' && pendientesDevolucion > 0 && (
+                  <span className="absolute -top-1.5 -right-2 bg-orange-500 text-white text-[9px] leading-none min-w-[14px] h-[14px] rounded-full flex items-center justify-center px-0.5">
+                    {pendientesDevolucion > 9 ? '9+' : pendientesDevolucion}
+                  </span>
+                )}
               </span>
               {!colapsado && (
                 <span className="flex items-center gap-1.5">
@@ -466,6 +490,11 @@ export default function Layout({ children }) {
                   {item.path === '/supervision' && pendientesSupervision > 0 && (
                     <span className="bg-red-500 text-white text-[10px] leading-none min-w-[16px] h-[16px] rounded-full flex items-center justify-center px-1">
                       {pendientesSupervision > 9 ? '9+' : pendientesSupervision}
+                    </span>
+                  )}
+                  {item.path === '/devoluciones' && pendientesDevolucion > 0 && (
+                    <span className="bg-orange-500 text-white text-[10px] leading-none min-w-[16px] h-[16px] rounded-full flex items-center justify-center px-1">
+                      {pendientesDevolucion > 9 ? '9+' : pendientesDevolucion}
                     </span>
                   )}
                 </span>

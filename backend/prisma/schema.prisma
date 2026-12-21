@@ -12,50 +12,54 @@ datasource db {
 // 1. USUARIOS
 // ─────────────────────────────────────────
 model Usuario {
-  id_usuario     Int      @id @default(autoincrement())
-  nombre         String
-  usuario        String   @unique
-  contrasena     String
-  rol            RolUsuario
-  rutas_asignadas  String[] @default([])
-  orden_ruta       Json?
-  activo           Boolean  @default(true)
-  fecha_creacion   DateTime @default(now())
+  id_usuario      Int        @id @default(autoincrement())
+  nombre          String
+  usuario         String     @unique
+  contrasena      String
+  rol             RolUsuario
+  rutas_asignadas String[]   @default([])
+  orden_ruta      Json?
+  activo          Boolean    @default(true)
+  fecha_creacion  DateTime   @default(now())
 
   // Última posición reportada por el celular del usuario mientras la app
   // está abierta (solo mientras hay señal); no es rastreo en segundo plano.
-  ultima_lat              Float?
-  ultima_lng              Float?
-  ultima_ubicacion_fecha  DateTime?
+  ultima_lat             Float?
+  ultima_lng             Float?
+  ultima_ubicacion_fecha DateTime?
 
-  lista_negra_registros ListaNegra[]
-  mayoristas_registrados     Mayorista[]
+  lista_negra_registros              ListaNegra[]
+  mayoristas_registrados             Mayorista[]
   movimientos_mayoristas_registrados MovimientoMayorista[]
-  prestamos_como_empleado    PrestamoEmpleado[]           @relation("PrestamoEmpleadoUsuario")
-  prestamos_registrados      PrestamoEmpleado[]           @relation("PrestamoEmpleadoRegistro")
-  movimientos_prestamos_registrados MovimientoPrestamoEmpleado[] @relation("MovimientoPrestamoRegistro")
-  recibos_deposito_registrados       ReciboDeposito[] @relation("ReciboDepositoRegistro")
+  prestamos_como_empleado            PrestamoEmpleado[]           @relation("PrestamoEmpleadoUsuario")
+  prestamos_registrados              PrestamoEmpleado[]           @relation("PrestamoEmpleadoRegistro")
+  movimientos_prestamos_registrados  MovimientoPrestamoEmpleado[] @relation("MovimientoPrestamoRegistro")
+  recibos_deposito_registrados       ReciboDeposito[]             @relation("ReciboDepositoRegistro")
 
   // Relaciones
   ventas_como_vendedor       Venta[]              @relation("VendedorVenta")
   ventas_como_cobrador       Venta[]              @relation("CobradorVenta")
   ventas_como_jefe_camioneta Venta[]              @relation("JefeCamionetaVenta")
   clientes_registrados       Cliente[]
-  pagos_registrados     Pago[]
-  seguimientos          SeguimientoCliente[]
-  comisiones_vendedor   ComisionVendedor[]
-  comisiones_cobrador   ComisionCobrador[]
-  cortes_cobrador       CorteCobrador[]
-  cortes_vendedor       CorteVendedor[]
-  utilidades_contado    UtilidadContado[]
-  cuentas_visitadas     Cuenta[]             @relation("SupervisorVisitaCuenta")
-  cuentas_aprobadas     Cuenta[]             @relation("AdminAprobacionCuenta")
-  auditorias_como_cobrador   AuditoriaCuenta[] @relation("AuditoriaCobrador")
-  auditorias_como_supervisor AuditoriaCuenta[] @relation("AuditoriaSupervisor")
-  auditorias_resueltas       AuditoriaCuenta[] @relation("AuditoriaResolvio")
-  abonos_nr_como_cobrador    AbonoNoReportado[] @relation("AbonoNRCobrador")
-  abonos_nr_registrados      AbonoNoReportado[] @relation("AbonoNRRegistro")
-  abonos_nr_resueltos        AbonoNoReportado[] @relation("AbonoNRResolvio")
+  pagos_registrados          Pago[]
+  seguimientos               SeguimientoCliente[]
+  comisiones_vendedor        ComisionVendedor[]
+  comisiones_cobrador        ComisionCobrador[]
+  cortes_cobrador            CorteCobrador[]
+  cortes_vendedor            CorteVendedor[]
+  utilidades_contado         UtilidadContado[]
+  cuentas_visitadas          Cuenta[]             @relation("SupervisorVisitaCuenta")
+  cuentas_aprobadas          Cuenta[]             @relation("AdminAprobacionCuenta")
+  auditorias_como_cobrador   AuditoriaCuenta[]    @relation("AuditoriaCobrador")
+  auditorias_como_supervisor AuditoriaCuenta[]    @relation("AuditoriaSupervisor")
+  auditorias_resueltas       AuditoriaCuenta[]    @relation("AuditoriaResolvio")
+  abonos_nr_como_cobrador    AbonoNoReportado[]   @relation("AbonoNRCobrador")
+  abonos_nr_registrados      AbonoNoReportado[]   @relation("AbonoNRRegistro")
+  abonos_nr_resueltos        AbonoNoReportado[]   @relation("AbonoNRResolvio")
+  devoluciones_reportadas    Devolucion[]         @relation("DevolucionReporta")
+  devoluciones_como_jefe     Devolucion[]         @relation("DevolucionJefe")
+  devoluciones_como_promotor Devolucion[]         @relation("DevolucionPromotor")
+  devoluciones_cerradas      Devolucion[]         @relation("DevolucionCerro")
 
   @@map("usuarios")
 }
@@ -73,45 +77,46 @@ enum RolUsuario {
 // 2. CLIENTES
 // ─────────────────────────────────────────
 model Cliente {
-  id_cliente               Int      @id @default(autoincrement())
-  numero_expediente        String   @unique
-  nombre                   String
-  alias                    String?
-  telefono                 String?
-  municipio                String?
-  colonia                  String?
-  direccion                String?
-  referencias              String?
-  ruta                     String?
-  fecha_alta               DateTime @default(now())
-  id_vendedor_alta         Int?
-  estado_cliente           EstadoCliente @default(activo)
-  nivel_riesgo             NivelRiesgo?
-  recomendacion_operativa  String?
-  observaciones_generales  String?
-  latitud                  Float?
-  longitud                 Float?
-  foto_fachada             String?
-  plus_code                String?
-  dia_cobranza             DiaCobranza?
-  activo                   Boolean  @default(true)
+  id_cliente              Int           @id @default(autoincrement())
+  numero_expediente       String        @unique
+  nombre                  String
+  alias                   String?
+  telefono                String?
+  municipio               String?
+  colonia                 String?
+  direccion               String?
+  referencias             String?
+  ruta                    String?
+  fecha_alta              DateTime      @default(now())
+  id_vendedor_alta        Int?
+  estado_cliente          EstadoCliente @default(activo)
+  nivel_riesgo            NivelRiesgo?
+  recomendacion_operativa String?
+  observaciones_generales String?
+  latitud                 Float?
+  longitud                Float?
+  foto_fachada            String?
+  plus_code               String?
+  dia_cobranza            DiaCobranza?
+  activo                  Boolean       @default(true)
 
   // Relaciones
-  vendedor_alta  Usuario?             @relation(fields: [id_vendedor_alta], references: [id_usuario])
-  ventas         Venta[]
-  cuentas        Cuenta[]
-  pagos          Pago[]
-  seguimientos   SeguimientoCliente[]
-  ubicaciones    UbicacionCliente[]
-  cambios        CambioCliente[]
-  auditorias     AuditoriaCuenta[]
+  vendedor_alta        Usuario?             @relation(fields: [id_vendedor_alta], references: [id_usuario])
+  ventas               Venta[]
+  cuentas              Cuenta[]
+  pagos                Pago[]
+  seguimientos         SeguimientoCliente[]
+  ubicaciones          UbicacionCliente[]
+  cambios              CambioCliente[]
+  auditorias           AuditoriaCuenta[]
   abonos_no_reportados AbonoNoReportado[]
+  devoluciones         Devolucion[]
 
   @@map("clientes")
 }
 
 model UbicacionCliente {
-  id_ubicacion    Int      @id @default(autoincrement())
+  id_ubicacion    Int     @id @default(autoincrement())
   id_cliente      Int
   etiqueta        String
   nombre_contacto String?
@@ -119,11 +124,11 @@ model UbicacionCliente {
   latitud         Float?
   longitud        Float?
   plus_code       String?
-  es_principal    Boolean  @default(false)
-  activo          Boolean  @default(true)
-  idempotency_key String?  @unique
+  es_principal    Boolean @default(false)
+  activo          Boolean @default(true)
+  idempotency_key String? @unique
 
-  cliente         Cliente  @relation(fields: [id_cliente], references: [id_cliente])
+  cliente Cliente @relation(fields: [id_cliente], references: [id_cliente])
 
   @@map("ubicaciones_cliente")
 }
@@ -133,15 +138,15 @@ model UbicacionCliente {
 // cuenta entre perfiles duplicados, etc.) — para no perder el rastro cuando
 // el admin corrige algo a mano directamente en la base de datos.
 model CambioCliente {
-  id_cambio      Int      @id @default(autoincrement())
+  id_cambio      Int               @id @default(autoincrement())
   id_cliente     Int
   tipo_cambio    TipoCambioCliente
-  numero_cuenta  String?  // cuenta afectada, si aplica — snapshot, no relación
+  numero_cuenta  String? // cuenta afectada, si aplica — snapshot, no relación
   descripcion    String
   valor_anterior String?
   valor_nuevo    String?
-  fecha_cambio   DateTime @default(now())
-  registrado_por String?  // nombre de quien lo registró, snapshot
+  fecha_cambio   DateTime          @default(now())
+  registrado_por String? // nombre de quien lo registró, snapshot
 
   cliente Cliente @relation(fields: [id_cliente], references: [id_cliente])
 
@@ -184,26 +189,26 @@ enum DiaCobranza {
 // 3. PRODUCTOS
 // ─────────────────────────────────────────
 model Producto {
-  id_producto           Int      @id @default(autoincrement())
-  codigo_producto       String   @unique
-  categoria             String?
-  subcategoria          String?
-  material              String?
-  nombre_comercial      String
-  nombre_interno        String?
-  marca                 String?
-  precio_original       Decimal  @db.Decimal(10, 2)
-  precio_credito        Decimal? @db.Decimal(10, 2)
-  aplica_2_meses        Boolean  @default(false)
-  pago_semanal_2_meses  Decimal? @db.Decimal(10, 2)
-  precio_2_meses        Decimal? @db.Decimal(10, 2)
-  aplica_3_meses        Boolean  @default(false)
-  pago_semanal_3_meses  Decimal? @db.Decimal(10, 2)
-  precio_3_meses        Decimal? @db.Decimal(10, 2)
-  abono_semanal_largo   Decimal? @db.Decimal(10, 2)
-  estatus               EstatusProducto @default(activo)
-  fecha_actualizacion   DateTime @updatedAt
-  notas                 String?
+  id_producto          Int             @id @default(autoincrement())
+  codigo_producto      String          @unique
+  categoria            String?
+  subcategoria         String?
+  material             String?
+  nombre_comercial     String
+  nombre_interno       String?
+  marca                String?
+  precio_original      Decimal         @db.Decimal(10, 2)
+  precio_credito       Decimal?        @db.Decimal(10, 2)
+  aplica_2_meses       Boolean         @default(false)
+  pago_semanal_2_meses Decimal?        @db.Decimal(10, 2)
+  precio_2_meses       Decimal?        @db.Decimal(10, 2)
+  aplica_3_meses       Boolean         @default(false)
+  pago_semanal_3_meses Decimal?        @db.Decimal(10, 2)
+  precio_3_meses       Decimal?        @db.Decimal(10, 2)
+  abono_semanal_largo  Decimal?        @db.Decimal(10, 2)
+  estatus              EstatusProducto @default(activo)
+  fecha_actualizacion  DateTime        @updatedAt
+  notas                String?
 
   // Relaciones
   detalles_venta DetalleVenta[]
@@ -221,42 +226,42 @@ enum EstatusProducto {
 // 4. VENTAS
 // ─────────────────────────────────────────
 model Venta {
-  id_venta                    Int      @id @default(autoincrement())
-  folio_venta                 String   @unique
-  fecha_venta                 DateTime @default(now())
-  id_cliente                  Int
-  id_vendedor                 Int
-  id_cobrador                 Int?
-  id_jefe_camioneta           Int?
-  ruta                        String?
-  tipo_venta                  TipoVenta
-  plan_venta                  PlanVenta
-  precio_original_total       Decimal  @db.Decimal(10, 2)
-  precio_final_total          Decimal  @db.Decimal(10, 2)
-  enganche_recibido_total     Decimal  @default(0) @db.Decimal(10, 2)
-  enganche_objetivo_vendedor  Decimal  @default(0) @db.Decimal(10, 2)
-  enganche_para_vendedor      Decimal  @default(0) @db.Decimal(10, 2)
-  enganche_regado             Decimal  @default(0) @db.Decimal(10, 2)
-  sobreenganche               Decimal  @default(0) @db.Decimal(10, 2)
-  monto_reportado_negocio     Decimal  @default(0) @db.Decimal(10, 2)
-  utilidad_vendedor_contado   Decimal  @default(0) @db.Decimal(10, 2)
-  observaciones               String?
-  estatus_venta               EstatusVenta @default(activa)
-  motivo_cancelacion          String?
-  idempotency_key              String?  @unique
-  created_at                  DateTime @default(now())
-  updated_at                  DateTime @updatedAt
+  id_venta                   Int          @id @default(autoincrement())
+  folio_venta                String       @unique
+  fecha_venta                DateTime     @default(now())
+  id_cliente                 Int
+  id_vendedor                Int
+  id_cobrador                Int?
+  id_jefe_camioneta          Int?
+  ruta                       String?
+  tipo_venta                 TipoVenta
+  plan_venta                 PlanVenta
+  precio_original_total      Decimal      @db.Decimal(10, 2)
+  precio_final_total         Decimal      @db.Decimal(10, 2)
+  enganche_recibido_total    Decimal      @default(0) @db.Decimal(10, 2)
+  enganche_objetivo_vendedor Decimal      @default(0) @db.Decimal(10, 2)
+  enganche_para_vendedor     Decimal      @default(0) @db.Decimal(10, 2)
+  enganche_regado            Decimal      @default(0) @db.Decimal(10, 2)
+  sobreenganche              Decimal      @default(0) @db.Decimal(10, 2)
+  monto_reportado_negocio    Decimal      @default(0) @db.Decimal(10, 2)
+  utilidad_vendedor_contado  Decimal      @default(0) @db.Decimal(10, 2)
+  observaciones              String?
+  estatus_venta              EstatusVenta @default(activa)
+  motivo_cancelacion         String?
+  idempotency_key            String?      @unique
+  created_at                 DateTime     @default(now())
+  updated_at                 DateTime     @updatedAt
 
   // Relaciones
-  cliente              Cliente          @relation(fields: [id_cliente], references: [id_cliente])
-  vendedor             Usuario          @relation("VendedorVenta", fields: [id_vendedor], references: [id_usuario])
-  cobrador             Usuario?         @relation("CobradorVenta", fields: [id_cobrador], references: [id_usuario])
-  jefe_camioneta       Usuario?         @relation("JefeCamionetaVenta", fields: [id_jefe_camioneta], references: [id_usuario])
-  detalles             DetalleVenta[]
-  cuenta               Cuenta?
-  comision_vendedor    ComisionVendedor?
-  utilidad_contado     UtilidadContado?
-  recuperaciones       RecuperacionEnganche[]
+  cliente           Cliente                @relation(fields: [id_cliente], references: [id_cliente])
+  vendedor          Usuario                @relation("VendedorVenta", fields: [id_vendedor], references: [id_usuario])
+  cobrador          Usuario?               @relation("CobradorVenta", fields: [id_cobrador], references: [id_usuario])
+  jefe_camioneta    Usuario?               @relation("JefeCamionetaVenta", fields: [id_jefe_camioneta], references: [id_usuario])
+  detalles          DetalleVenta[]
+  cuenta            Cuenta?
+  comision_vendedor ComisionVendedor?
+  utilidad_contado  UtilidadContado?
+  recuperaciones    RecuperacionEnganche[]
 
   @@map("ventas")
 }
@@ -284,19 +289,19 @@ enum EstatusVenta {
 // 5. DETALLE VENTA
 // ─────────────────────────────────────────
 model DetalleVenta {
-  id_detalle_venta       Int     @id @default(autoincrement())
-  id_venta               Int
-  id_producto            Int?
-  codigo_producto        String
-  producto               String
-  cantidad               Int     @default(1)
+  id_detalle_venta         Int     @id @default(autoincrement())
+  id_venta                 Int
+  id_producto              Int?
+  codigo_producto          String
+  producto                 String
+  cantidad                 Int     @default(1)
   precio_original_unitario Decimal @db.Decimal(10, 2)
-  precio_final_unitario  Decimal @db.Decimal(10, 2)
-  subtotal_original      Decimal @db.Decimal(10, 2)
-  subtotal_final         Decimal @db.Decimal(10, 2)
+  precio_final_unitario    Decimal @db.Decimal(10, 2)
+  subtotal_original        Decimal @db.Decimal(10, 2)
+  subtotal_final           Decimal @db.Decimal(10, 2)
 
   // Relaciones
-  venta    Venta     @relation(fields: [id_venta], references: [id_venta])
+  venta        Venta     @relation(fields: [id_venta], references: [id_venta])
   producto_rel Producto? @relation(fields: [id_producto], references: [id_producto])
 
   @@map("detalle_venta")
@@ -306,37 +311,37 @@ model DetalleVenta {
 // 6. CUENTAS
 // ─────────────────────────────────────────
 model Cuenta {
-  id_cuenta            Int      @id @default(autoincrement())
-  folio_cuenta         String   @unique
-  numero_cuenta        String?
-  id_venta             Int      @unique
-  id_cliente           Int
-  plan_inicial         PlanVenta
-  plan_actual          PlanVenta
-  precio_original_total Decimal @db.Decimal(10, 2)
-  precio_plan_actual   Decimal  @db.Decimal(10, 2)
-  abono_inicial        Decimal  @default(0) @db.Decimal(10, 2)
-  saldo_inicial        Decimal  @db.Decimal(10, 2)
-  saldo_actual         Decimal  @db.Decimal(10, 2)
-  semanas_plazo        Int
-  fecha_inicio         DateTime @default(now())
-  fecha_limite         DateTime?
-  beneficio_vigente    Boolean  @default(true)
-  nivel_reestructura   Int      @default(0)
-  semanas_atraso       Int      @default(0)
-  fecha_ultimo_pago    DateTime?
-  estado_cuenta        EstadoCuenta @default(activa)
-  frecuencia_pago      FrecuenciaPago @default(semanal)
-  fecha_primer_cobro   DateTime?
-  horario_preferido    String?
-  abono_semanal        Decimal?  @db.Decimal(10, 2)
-  observaciones        String?
+  id_cuenta             Int            @id @default(autoincrement())
+  folio_cuenta          String         @unique
+  numero_cuenta         String?
+  id_venta              Int            @unique
+  id_cliente            Int
+  plan_inicial          PlanVenta
+  plan_actual           PlanVenta
+  precio_original_total Decimal        @db.Decimal(10, 2)
+  precio_plan_actual    Decimal        @db.Decimal(10, 2)
+  abono_inicial         Decimal        @default(0) @db.Decimal(10, 2)
+  saldo_inicial         Decimal        @db.Decimal(10, 2)
+  saldo_actual          Decimal        @db.Decimal(10, 2)
+  semanas_plazo         Int
+  fecha_inicio          DateTime       @default(now())
+  fecha_limite          DateTime?
+  beneficio_vigente     Boolean        @default(true)
+  nivel_reestructura    Int            @default(0)
+  semanas_atraso        Int            @default(0)
+  fecha_ultimo_pago     DateTime?
+  estado_cuenta         EstadoCuenta   @default(activa)
+  frecuencia_pago       FrecuenciaPago @default(semanal)
+  fecha_primer_cobro    DateTime?
+  horario_preferido     String?
+  abono_semanal         Decimal?       @db.Decimal(10, 2)
+  observaciones         String?
   // Días del mes (1-31) en que el cliente pide que se le cobre — para
   // quincenal/mensual/cada 2 meses cuando el cliente pidió días fijos
   // (ej. "los días 2 y 17") en vez de calcularlo por fecha_ultimo_pago.
   // Vacío = se calcula automático. Ver frontend/src/utils/frecuenciaCobranza.js
-  dias_fijos_mes       Int[]     @default([])
-  updated_at           DateTime @updatedAt
+  dias_fijos_mes        Int[]          @default([])
+  updated_at            DateTime       @updatedAt
 
   // Primera visita del supervisor (control de calidad antes de pasarle la
   // cuenta al cobrador) — ver sección "Primera visita" en CLAUDE.md.
@@ -355,13 +360,14 @@ model Cuenta {
   fecha_aprobacion       DateTime?
 
   // Relaciones
-  venta             Venta    @relation(fields: [id_venta], references: [id_venta])
-  cliente           Cliente  @relation(fields: [id_cliente], references: [id_cliente])
-  pagos             Pago[]
-  auditorias        AuditoriaCuenta[]
+  venta                Venta              @relation(fields: [id_venta], references: [id_venta])
+  cliente              Cliente            @relation(fields: [id_cliente], references: [id_cliente])
+  pagos                Pago[]
+  auditorias           AuditoriaCuenta[]
   abonos_no_reportados AbonoNoReportado[]
-  supervisor_visita Usuario? @relation("SupervisorVisitaCuenta", fields: [id_supervisor_visita], references: [id_usuario])
-  admin_aprobacion  Usuario? @relation("AdminAprobacionCuenta", fields: [id_admin_aprobacion], references: [id_usuario])
+  devoluciones         Devolucion[]
+  supervisor_visita    Usuario?           @relation("SupervisorVisitaCuenta", fields: [id_supervisor_visita], references: [id_usuario])
+  admin_aprobacion     Usuario?           @relation("AdminAprobacionCuenta", fields: [id_admin_aprobacion], references: [id_usuario])
 
   @@map("cuentas")
 }
@@ -392,38 +398,38 @@ enum EstadoCuenta {
 // 7. PAGOS
 // ─────────────────────────────────────────
 model Pago {
-  id_pago                      Int      @id @default(autoincrement())
-  id_cuenta                    Int
-  id_cliente                   Int
-  id_cobrador                  Int
-  fecha_pago                   DateTime @default(now())
-  monto_pago                   Decimal  @db.Decimal(10, 2)
-  saldo_anterior               Decimal  @db.Decimal(10, 2)
-  saldo_nuevo                  Decimal  @db.Decimal(10, 2)
-  tipo_pago                    TipoPago
-  aplica_a_enganche_regado     Boolean  @default(false)
-  monto_aplicado_enganche_regado Decimal @default(0) @db.Decimal(10, 2)
-  monto_aplicado_saldo         Decimal  @db.Decimal(10, 2)
-  observaciones                String?
-  observacion_leida            Boolean  @default(false)
-  idempotency_key               String?  @unique
-  origen_pago   OrigenPago @default(domicilio)
-  metodo_pago   MetodoPago @default(efectivo)
+  id_pago                        Int        @id @default(autoincrement())
+  id_cuenta                      Int
+  id_cliente                     Int
+  id_cobrador                    Int
+  fecha_pago                     DateTime   @default(now())
+  monto_pago                     Decimal    @db.Decimal(10, 2)
+  saldo_anterior                 Decimal    @db.Decimal(10, 2)
+  saldo_nuevo                    Decimal    @db.Decimal(10, 2)
+  tipo_pago                      TipoPago
+  aplica_a_enganche_regado       Boolean    @default(false)
+  monto_aplicado_enganche_regado Decimal    @default(0) @db.Decimal(10, 2)
+  monto_aplicado_saldo           Decimal    @db.Decimal(10, 2)
+  observaciones                  String?
+  observacion_leida              Boolean    @default(false)
+  idempotency_key                String?    @unique
+  origen_pago                    OrigenPago @default(domicilio)
+  metodo_pago                    MetodoPago @default(efectivo)
   // Abono cobrado por el supervisor durante un arqueo de tarjeta (Supervisión).
   // Se cobra DESPUÉS de capturar la tarjeta; no cuenta como cobro del cobrador.
-  id_auditoria  Int?
-  created_at                   DateTime @default(now())
+  id_auditoria                   Int?
+  created_at                     DateTime   @default(now())
 
   // Relaciones
-  cuenta     Cuenta  @relation(fields: [id_cuenta], references: [id_cuenta])
-  cliente    Cliente @relation(fields: [id_cliente], references: [id_cliente])
-  cobrador   Usuario @relation(fields: [id_cobrador], references: [id_usuario])
-  comision_cobrador    ComisionCobrador?
+  cuenta                Cuenta                @relation(fields: [id_cuenta], references: [id_cuenta])
+  cliente               Cliente               @relation(fields: [id_cliente], references: [id_cliente])
+  cobrador              Usuario               @relation(fields: [id_cobrador], references: [id_usuario])
+  comision_cobrador     ComisionCobrador?
   recuperacion_enganche RecuperacionEnganche?
-  detalles_corte       DetalleCorteCorador[]
-  comprobante          ComprobantePago?
-  auditoria            AuditoriaCuenta? @relation(fields: [id_auditoria], references: [id_auditoria])
-  abono_no_reportado   AbonoNoReportado?
+  detalles_corte        DetalleCorteCorador[]
+  comprobante           ComprobantePago?
+  auditoria             AuditoriaCuenta?      @relation(fields: [id_auditoria], references: [id_auditoria])
+  abono_no_reportado    AbonoNoReportado?
 
   @@index([id_auditoria])
   @@map("pagos")
@@ -434,7 +440,7 @@ model Pago {
 model ComprobantePago {
   id_comprobante Int      @id @default(autoincrement())
   id_pago        Int      @unique
-  imagen         String   // data URI base64
+  imagen         String // data URI base64
   created_at     DateTime @default(now())
 
   pago Pago @relation(fields: [id_pago], references: [id_pago], onDelete: Cascade)
@@ -455,26 +461,28 @@ enum TipoPago {
   enganche_inicial
   descuento
   abono_no_reportado // abono que el cliente pagó y el cobrador no registró ni entregó (Supervisión)
-  ajuste_faltante    // baja el saldo a lo que marca la tarjeta: faltante confirmado que se le cobra al cobrador
+  ajuste_faltante // baja el saldo a lo que marca la tarjeta: faltante confirmado que se le cobra al cobrador
 }
+
 enum OrigenPago {
   domicilio
   calle
   oficina
 }
+
 // ─────────────────────────────────────────
 // 8. SEGUIMIENTO CLIENTE
 // ─────────────────────────────────────────
 model SeguimientoCliente {
-  id_seguimiento  Int      @id @default(autoincrement())
-  id_cliente      Int
-  id_cuenta       Int?
-  id_usuario      Int
-  fecha_registro  DateTime @default(now())
-  fecha_programada  DateTime?
+  id_seguimiento   Int             @id @default(autoincrement())
+  id_cliente       Int
+  id_cuenta        Int?
+  id_usuario       Int
+  fecha_registro   DateTime        @default(now())
+  fecha_programada DateTime?
   tipo_seguimiento TipoSeguimiento
-  comentario      String?
-  idempotency_key String?  @unique
+  comentario       String?
+  idempotency_key  String?         @unique
 
   // Relaciones
   cliente Cliente @relation(fields: [id_cliente], references: [id_cliente])
@@ -496,14 +504,14 @@ enum TipoSeguimiento {
 // 9. UTILIDADES CONTADO
 // ─────────────────────────────────────────
 model UtilidadContado {
-  id_utilidad_contado    Int      @id @default(autoincrement())
-  id_venta               Int      @unique
-  id_vendedor            Int
-  precio_original        Decimal  @db.Decimal(10, 2)
-  precio_contado         Decimal  @db.Decimal(10, 2)
-  monto_reportado_negocio Decimal @db.Decimal(10, 2)
-  utilidad_vendedor      Decimal  @db.Decimal(10, 2)
-  fecha_registro         DateTime @default(now())
+  id_utilidad_contado     Int      @id @default(autoincrement())
+  id_venta                Int      @unique
+  id_vendedor             Int
+  precio_original         Decimal  @db.Decimal(10, 2)
+  precio_contado          Decimal  @db.Decimal(10, 2)
+  monto_reportado_negocio Decimal  @db.Decimal(10, 2)
+  utilidad_vendedor       Decimal  @db.Decimal(10, 2)
+  fecha_registro          DateTime @default(now())
 
   // Relaciones
   venta    Venta   @relation(fields: [id_venta], references: [id_venta])
@@ -516,18 +524,18 @@ model UtilidadContado {
 // 10. COMISIONES VENDEDOR
 // ─────────────────────────────────────────
 model ComisionVendedor {
-  id_comision_vendedor        Int      @id @default(autoincrement())
-  id_venta                    Int      @unique
-  id_cliente                  Int
-  id_vendedor                 Int
-  porcentaje_comision         Decimal  @db.Decimal(5, 2)
-  comision_objetivo           Decimal  @db.Decimal(10, 2)
-  enganche_cobrado_inicial    Decimal  @default(0) @db.Decimal(10, 2)
-  enganche_regado_pendiente   Decimal  @default(0) @db.Decimal(10, 2)
-  monto_recuperado_para_vendedor Decimal @default(0) @db.Decimal(10, 2)
-  monto_pagado_en_corte       Decimal  @default(0) @db.Decimal(10, 2)
-  estado_comision             EstadoComisionVendedor @default(pendiente_recuperacion)
-  fecha_registro              DateTime @default(now())
+  id_comision_vendedor           Int                    @id @default(autoincrement())
+  id_venta                       Int                    @unique
+  id_cliente                     Int
+  id_vendedor                    Int
+  porcentaje_comision            Decimal                @db.Decimal(5, 2)
+  comision_objetivo              Decimal                @db.Decimal(10, 2)
+  enganche_cobrado_inicial       Decimal                @default(0) @db.Decimal(10, 2)
+  enganche_regado_pendiente      Decimal                @default(0) @db.Decimal(10, 2)
+  monto_recuperado_para_vendedor Decimal                @default(0) @db.Decimal(10, 2)
+  monto_pagado_en_corte          Decimal                @default(0) @db.Decimal(10, 2)
+  estado_comision                EstadoComisionVendedor @default(pendiente_recuperacion)
+  fecha_registro                 DateTime               @default(now())
 
   // Relaciones
   venta    Venta   @relation(fields: [id_venta], references: [id_venta])
@@ -568,20 +576,20 @@ model ComisionCobrador {
 // 12. RECUPERACION ENGANCHE REGADO
 // ─────────────────────────────────────────
 model RecuperacionEnganche {
-  id_recuperacion    Int      @id @default(autoincrement())
-  id_venta           Int
-  id_pago            Int      @unique
-  id_vendedor        Int
-  id_cobrador        Int
-  monto_recuperado   Decimal  @db.Decimal(10, 2)
-  comision_cobrador  Decimal  @db.Decimal(10, 2)
-  monto_neto_vendedor Decimal @db.Decimal(10, 2)
-  fecha_recuperacion DateTime @default(now())
-  estado_corte       EstadoCorteRecuperacion @default(pendiente_corte)
+  id_recuperacion     Int                     @id @default(autoincrement())
+  id_venta            Int
+  id_pago             Int                     @unique
+  id_vendedor         Int
+  id_cobrador         Int
+  monto_recuperado    Decimal                 @db.Decimal(10, 2)
+  comision_cobrador   Decimal                 @db.Decimal(10, 2)
+  monto_neto_vendedor Decimal                 @db.Decimal(10, 2)
+  fecha_recuperacion  DateTime                @default(now())
+  estado_corte        EstadoCorteRecuperacion @default(pendiente_corte)
 
   // Relaciones
-  venta Venta @relation(fields: [id_venta], references: [id_venta])
-  pago  Pago  @relation(fields: [id_pago], references: [id_pago])
+  venta                   Venta                  @relation(fields: [id_venta], references: [id_venta])
+  pago                    Pago                   @relation(fields: [id_pago], references: [id_pago])
   detalles_corte_vendedor DetalleCorteVendedor[]
 
   @@map("recuperacion_enganche_regado")
@@ -597,22 +605,22 @@ enum EstadoCorteRecuperacion {
 // 13. CORTES COBRADOR
 // ─────────────────────────────────────────
 model CorteCobrador {
-  id_corte_cobrador Int      @id @default(autoincrement())
+  id_corte_cobrador Int         @id @default(autoincrement())
   id_cobrador       Int
   fecha_inicio      DateTime
   fecha_fin         DateTime
-  total_cobrado     Decimal  @db.Decimal(10, 2)
-  total_deposito    Decimal  @default(0) @db.Decimal(10, 2)
-  total_depositado  Decimal  @db.Decimal(10, 2)
-  diferencia        Decimal  @db.Decimal(10, 2)
-  comision_total    Decimal  @db.Decimal(10, 2)
+  total_cobrado     Decimal     @db.Decimal(10, 2)
+  total_deposito    Decimal     @default(0) @db.Decimal(10, 2)
+  total_depositado  Decimal     @db.Decimal(10, 2)
+  diferencia        Decimal     @db.Decimal(10, 2)
+  comision_total    Decimal     @db.Decimal(10, 2)
   estado_corte      EstadoCorte @default(abierto)
   observaciones     String?
-  cerrado_por       Int?     // id del usuario que lo cerró/entregó
-  created_at        DateTime @default(now())
+  cerrado_por       Int? // id del usuario que lo cerró/entregó
+  created_at        DateTime    @default(now())
 
   // Relaciones
-  cobrador Usuario              @relation(fields: [id_cobrador], references: [id_usuario])
+  cobrador Usuario               @relation(fields: [id_cobrador], references: [id_usuario])
   detalles DetalleCorteCorador[]
 
   @@map("cortes_cobrador")
@@ -620,7 +628,7 @@ model CorteCobrador {
 
 enum EstadoCorte {
   abierto
-  en_revision   // entregado por el cobrador, falta que el admin lo apruebe
+  en_revision // entregado por el cobrador, falta que el admin lo apruebe
   revisado
   cerrado
   pagado
@@ -647,16 +655,16 @@ model DetalleCorteCorador {
 // 15. CORTES VENDEDOR
 // ─────────────────────────────────────────
 model CorteVendedor {
-  id_corte_vendedor Int      @id @default(autoincrement())
-  fecha_corte       DateTime @default(now())
+  id_corte_vendedor Int               @id @default(autoincrement())
+  fecha_corte       DateTime          @default(now())
   tipo_corte        TipoCorteVendedor
   id_vendedor       Int
-  total_pagado      Decimal  @db.Decimal(10, 2)
-  estado_corte      EstadoCorte @default(abierto)
+  total_pagado      Decimal           @db.Decimal(10, 2)
+  estado_corte      EstadoCorte       @default(abierto)
   observaciones     String?
 
   // Relaciones
-  vendedor Usuario               @relation(fields: [id_vendedor], references: [id_usuario])
+  vendedor Usuario                @relation(fields: [id_vendedor], references: [id_usuario])
   detalles DetalleCorteVendedor[]
 
   @@map("cortes_vendedor")
@@ -700,24 +708,24 @@ model ConfiguracionNegocio {
 // 18. LISTA NEGRA
 // ─────────────────────────────────────────
 model ListaNegra {
-  id_lista_negra   Int      @id @default(autoincrement())
-  nombre           String
-  alias            String?
-  telefono         String?
-  municipio        String?
-  colonia          String?
-  motivo           String
-  observaciones    String?
-  activo           Boolean  @default(true)
-  fecha_registro   DateTime @default(now())
+  id_lista_negra Int      @id @default(autoincrement())
+  nombre         String
+  alias          String?
+  telefono       String?
+  municipio      String?
+  colonia        String?
+  motivo         String
+  observaciones  String?
+  activo         Boolean  @default(true)
+  fecha_registro DateTime @default(now())
 
   // Datos de la cuenta al mandarla a MP desde "Cancelar cuenta"
   // (vacíos en registros capturados a mano desde la página de Lista Negra)
-  id_cliente           Int?
-  numero_cuenta        String?
-  saldo_pendiente      Decimal?  @db.Decimal(10, 2)
-  ultimo_abono_monto   Decimal?  @db.Decimal(10, 2)
-  ultimo_abono_fecha   DateTime?
+  id_cliente         Int?
+  numero_cuenta      String?
+  saldo_pendiente    Decimal?  @db.Decimal(10, 2)
+  ultimo_abono_monto Decimal?  @db.Decimal(10, 2)
+  ultimo_abono_fecha DateTime?
 
   id_usuario_registro Int
   registrado_por      Usuario @relation(fields: [id_usuario_registro], references: [id_usuario])
@@ -768,7 +776,7 @@ model MovimientoMayorista {
   // llevan en un cargo. Se manda aparte (GET .../foto), no en el historial.
   foto           String?
 
-  id_usuario   Int
+  id_usuario     Int
   registrado_por Usuario   @relation(fields: [id_usuario], references: [id_usuario])
   mayorista      Mayorista @relation(fields: [id_mayorista], references: [id_mayorista])
 
@@ -840,60 +848,60 @@ model MovimientoPrestamoEmpleado {
 // cuadra queda como "anomalia" para que el admin la aclare o la confirme.
 // Detecta el robo que ningún reporte ve: cobrar y no registrar.
 model AuditoriaCuenta {
-  id_auditoria      Int      @id @default(autoincrement())
-  id_cuenta         Int
-  id_cliente        Int
-  id_cobrador       Int      // cobrador auditado (dueño de la ruta)
-  id_supervisor     Int      // quien generó/realiza el arqueo
-  origen            OrigenAuditoria @default(tarjetero)
-  id_lote           String?  // una supervisión de tarjetero completo (mismo valor para todas sus cuentas)
-  supervision_cerrada Boolean @default(false) // el admin terminó la supervisión: el supervisor ya no ve repaso/anomalías
+  id_auditoria        Int             @id @default(autoincrement())
+  id_cuenta           Int
+  id_cliente          Int
+  id_cobrador         Int // cobrador auditado (dueño de la ruta)
+  id_supervisor       Int // quien generó/realiza el arqueo
+  origen              OrigenAuditoria @default(tarjetero)
+  id_lote             String? // una supervisión de tarjetero completo (mismo valor para todas sus cuentas)
+  supervision_cerrada Boolean         @default(false) // el admin terminó la supervisión: el supervisor ya no ve repaso/anomalías
 
   // Faltante confirmado cobrado al cobrador (utils/faltantes.js)
-  faltante_aplicado       Boolean   @default(false)
+  faltante_aplicado       Boolean         @default(false)
   fecha_faltante_aplicado DateTime?
-  monto_ajuste_saldo      Decimal?  @db.Decimal(10, 2) // lo que se bajó al saldo del cliente
-  monto_cargo_cobrador    Decimal?  @db.Decimal(10, 2) // lo que se cargó al préstamo del cobrador
+  monto_ajuste_saldo      Decimal?        @db.Decimal(10, 2) // lo que se bajó al saldo del cliente
+  monto_cargo_cobrador    Decimal?        @db.Decimal(10, 2) // lo que se cargó al préstamo del cobrador
   id_pago_ajuste          Int?
   id_movimiento_prestamo  Int?
-  motivos_seleccion String[] @default([])
-  estado            EstadoAuditoria @default(por_visitar)
-  fecha_asignacion  DateTime @default(now())
+  motivos_seleccion       String[]        @default([])
+  estado                  EstadoAuditoria @default(por_visitar)
+  fecha_asignacion        DateTime        @default(now())
 
   // Captura en campo (lo que dice la tarjeta / el cliente)
-  fecha_auditoria             DateTime?
-  resultado                   ResultadoAuditoria?
-  saldo_tarjeta               Decimal?  @db.Decimal(10, 2)
-  fecha_ultimo_abono_tarjeta  DateTime?
-  monto_ultimo_abono_tarjeta  Decimal?  @db.Decimal(10, 2)
-  cliente_reporta_inconsistencia Boolean @default(false)
-  comentario                  String?
-  foto_tarjeta                String?   // data URI base64
-  latitud                     Float?
-  longitud                    Float?
+  fecha_auditoria                DateTime?
+  resultado                      ResultadoAuditoria?
+  saldo_tarjeta                  Decimal?            @db.Decimal(10, 2)
+  fecha_ultimo_abono_tarjeta     DateTime?
+  monto_ultimo_abono_tarjeta     Decimal?            @db.Decimal(10, 2)
+  cliente_reporta_inconsistencia Boolean             @default(false)
+  comentario                     String?
+  foto_tarjeta                   String? // data URI base64
+  latitud                        Float?
+  longitud                       Float?
 
   // Comparación calculada por el servidor al registrar
-  saldo_sistema               Decimal?  @db.Decimal(10, 2)
-  diferencia                  Decimal?  @db.Decimal(10, 2) // saldo_sistema - saldo_tarjeta
-  ultimo_pago_sistema_fecha   DateTime?
-  ultimo_pago_sistema_monto   Decimal?  @db.Decimal(10, 2)
-  abono_no_registrado         Boolean   @default(false)
-  pagos_posteriores           Int       @default(0)      // pagos capturados después de la visita
-  monto_pagos_posteriores     Decimal   @default(0) @db.Decimal(10, 2)
+  saldo_sistema             Decimal?  @db.Decimal(10, 2)
+  diferencia                Decimal?  @db.Decimal(10, 2) // saldo_sistema - saldo_tarjeta
+  ultimo_pago_sistema_fecha DateTime?
+  ultimo_pago_sistema_monto Decimal?  @db.Decimal(10, 2)
+  abono_no_registrado       Boolean   @default(false)
+  pagos_posteriores         Int       @default(0) // pagos capturados después de la visita
+  monto_pagos_posteriores   Decimal   @default(0) @db.Decimal(10, 2)
 
   // Resolución (solo admin)
-  nota_resolucion   String?
-  id_resolvio       Int?
-  fecha_resolucion  DateTime?
+  nota_resolucion  String?
+  id_resolvio      Int?
+  fecha_resolucion DateTime?
 
-  idempotency_key   String?  @unique
+  idempotency_key String? @unique
 
-  cuenta     Cuenta   @relation(fields: [id_cuenta], references: [id_cuenta])
-  cliente    Cliente  @relation(fields: [id_cliente], references: [id_cliente])
-  cobrador   Usuario  @relation("AuditoriaCobrador", fields: [id_cobrador], references: [id_usuario])
-  supervisor Usuario  @relation("AuditoriaSupervisor", fields: [id_supervisor], references: [id_usuario])
-  resolvio   Usuario? @relation("AuditoriaResolvio", fields: [id_resolvio], references: [id_usuario])
-  pagos_supervision Pago[]
+  cuenta               Cuenta             @relation(fields: [id_cuenta], references: [id_cuenta])
+  cliente              Cliente            @relation(fields: [id_cliente], references: [id_cliente])
+  cobrador             Usuario            @relation("AuditoriaCobrador", fields: [id_cobrador], references: [id_usuario])
+  supervisor           Usuario            @relation("AuditoriaSupervisor", fields: [id_supervisor], references: [id_usuario])
+  resolvio             Usuario?           @relation("AuditoriaResolvio", fields: [id_resolvio], references: [id_usuario])
+  pagos_supervision    Pago[]
   abonos_no_reportados AbonoNoReportado[]
 
   @@index([estado])
@@ -904,8 +912,8 @@ model AuditoriaCuenta {
 }
 
 enum OrigenAuditoria {
-  tarjetero  // supervisión del tarjetero completo de un cobrador
-  manual     // cuenta específica agregada a mano
+  tarjetero // supervisión del tarjetero completo de un cobrador
+  manual // cuenta específica agregada a mano
 }
 
 enum EstadoAuditoria {
@@ -919,9 +927,9 @@ enum EstadoAuditoria {
 }
 
 enum ResultadoAuditoria {
-  revisada        // vio la tarjeta
-  sin_tarjeta     // el cliente no tiene/perdió la tarjeta (se captura lo que dice)
-  no_localizado   // no se pudo hacer el arqueo
+  revisada // vio la tarjeta
+  sin_tarjeta // el cliente no tiene/perdió la tarjeta (se captura lo que dice)
+  no_localizado // no se pudo hacer el arqueo
 }
 
 // ─────────────────────────────────────────
@@ -931,20 +939,20 @@ enum ResultadoAuditoria {
 // El folio es id_recibo (consecutivo desde 1). No se borran: se cancelan,
 // para que la numeración no tenga huecos sin explicación.
 model ReciboDeposito {
-  id_recibo          Int      @id @default(autoincrement())
+  id_recibo          Int       @id @default(autoincrement())
   recibido_de        String
   ruta               String?
-  importe            Decimal  @db.Decimal(10, 2)
+  importe            Decimal   @db.Decimal(10, 2)
   // Forma de pago: efectivo + transferencias [{ monto, referencia }]. importe = suma.
   // Null en recibos de antes de separar la forma de pago.
-  monto_efectivo     Decimal? @db.Decimal(10, 2)
+  monto_efectivo     Decimal?  @db.Decimal(10, 2)
   transferencias     Json?
   concepto           String
-  fecha              DateTime @default(now())
-  cancelado          Boolean  @default(false)
+  fecha              DateTime  @default(now())
+  cancelado          Boolean   @default(false)
   motivo_cancelacion String?
   fecha_cancelacion  DateTime?
-  fecha_creacion     DateTime @default(now())
+  fecha_creacion     DateTime  @default(now())
 
   id_usuario_registro Int
   registrado_por      Usuario @relation("ReciboDepositoRegistro", fields: [id_usuario_registro], references: [id_usuario])
@@ -960,25 +968,25 @@ model ReciboDeposito {
 // al faltante del cobrador. monto_en_arqueo = parte que ya estaba contada en
 // la diferencia de un arqueo de la misma cuenta (para no sumarla dos veces).
 model AbonoNoReportado {
-  id_abono_nr      Int      @id @default(autoincrement())
-  id_cuenta        Int
-  id_cliente       Int
-  id_cobrador      Int      // cobrador responsable del dinero
-  id_registro      Int      // supervisor/admin que lo capturó
-  id_pago          Int      @unique
-  id_auditoria     Int?     // arqueo de la misma cuenta que ya lo contaba
-  id_lote          String?  // supervisión de tarjetero activa del cobrador al registrarlo (suma a su faltante)
-  fecha_abono      DateTime // fecha anotada en la tarjeta
-  monto            Decimal  @db.Decimal(10, 2)
-  monto_en_arqueo  Decimal  @default(0) @db.Decimal(10, 2)
-  comentario       String?
-  foto             String?  // data URI de la tarjeta
-  estado           EstadoAbonoNoReportado @default(por_aclarar)
-  nota_resolucion  String?
-  id_resolvio      Int?
-  fecha_resolucion DateTime?
+  id_abono_nr            Int                    @id @default(autoincrement())
+  id_cuenta              Int
+  id_cliente             Int
+  id_cobrador            Int // cobrador responsable del dinero
+  id_registro            Int // supervisor/admin que lo capturó
+  id_pago                Int                    @unique
+  id_auditoria           Int? // arqueo de la misma cuenta que ya lo contaba
+  id_lote                String? // supervisión de tarjetero activa del cobrador al registrarlo (suma a su faltante)
+  fecha_abono            DateTime // fecha anotada en la tarjeta
+  monto                  Decimal                @db.Decimal(10, 2)
+  monto_en_arqueo        Decimal                @default(0) @db.Decimal(10, 2)
+  comentario             String?
+  foto                   String? // data URI de la tarjeta
+  estado                 EstadoAbonoNoReportado @default(por_aclarar)
+  nota_resolucion        String?
+  id_resolvio            Int?
+  fecha_resolucion       DateTime?
   id_movimiento_prestamo Int? // cargo al préstamo del cobrador al confirmarse
-  created_at       DateTime @default(now())
+  created_at             DateTime               @default(now())
 
   cuenta    Cuenta           @relation(fields: [id_cuenta], references: [id_cuenta])
   cliente   Cliente          @relation(fields: [id_cliente], references: [id_cliente])
@@ -998,4 +1006,56 @@ enum EstadoAbonoNoReportado {
   por_aclarar
   confirmado
   aclarado
+}
+
+// Control de devoluciones (sustituye el formato físico "Control de
+// Devoluciones"). La reporta el cobrador/supervisor/admin: en ese momento la
+// cuenta se cancela (deja de salir en cobranza; los abonos se quedan como
+// están) y la tarjeta física queda a cargo del jefe de grupo, que va con el
+// promotor a recoger la mercancía. fecha_ingreso = cuando entra a devolución;
+// fecha_salida = cuando regresa la mercancía (estado recibida). Si no procede
+// (el cliente se queda con el producto) el admin la regresa y la cuenta vuelve
+// a su estado anterior. Los datos de cuenta/cliente/producto son copia al
+// reportar, para que el formato no cambie si después se edita el cliente.
+model Devolucion {
+  id_devolucion          Int              @id @default(autoincrement())
+  id_cuenta              Int
+  id_cliente             Int
+  numero_cuenta          String
+  nombre_cliente         String
+  direccion              String?
+  producto               String
+  ruta                   String?
+  saldo_al_reportar      Decimal          @db.Decimal(10, 2)
+  motivo                 String
+  comentario             String?
+  id_reporta             Int
+  id_jefe_grupo          Int?
+  id_promotor            Int?
+  fecha_ingreso          DateTime         @default(now())
+  estado                 EstadoDevolucion @default(pendiente)
+  fecha_salida           DateTime?
+  estado_mercancia       String? // completa | incompleta | danada
+  notas_cierre           String?
+  id_cerro               Int?
+  estado_cuenta_anterior EstadoCuenta
+  estatus_venta_anterior EstatusVenta
+  idempotency_key        String?          @unique
+
+  cuenta     Cuenta   @relation(fields: [id_cuenta], references: [id_cuenta])
+  cliente    Cliente  @relation(fields: [id_cliente], references: [id_cliente])
+  reporta    Usuario  @relation("DevolucionReporta", fields: [id_reporta], references: [id_usuario])
+  jefe_grupo Usuario? @relation("DevolucionJefe", fields: [id_jefe_grupo], references: [id_usuario])
+  promotor   Usuario? @relation("DevolucionPromotor", fields: [id_promotor], references: [id_usuario])
+  cerro      Usuario? @relation("DevolucionCerro", fields: [id_cerro], references: [id_usuario])
+
+  @@index([estado])
+  @@index([id_cuenta])
+  @@map("devoluciones")
+}
+
+enum EstadoDevolucion {
+  pendiente
+  recibida
+  no_procede
 }

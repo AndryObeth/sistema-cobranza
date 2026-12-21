@@ -134,6 +134,9 @@ El middleware `auth.js` solo usa el JWT para probar identidad (`decoded.id`); en
 | GET | `/api/auditorias/:id` | Detalle con foto y últimos 20 pagos (pagos solo si ya se realizó) |
 | PUT | `/api/auditorias/:id/registrar` | Captura en campo; servidor compara. Acepta `idempotency_key` |
 | PUT | `/api/auditorias/:id/resolver`, `/:id/cancelar` | Solo admin |
+| POST | `/api/devoluciones` | Reportar devolución (cobrador/supervisor en sus rutas, admin). `{ id_cuenta, motivo, comentario, idempotency_key }`; cancela la cuenta al instante |
+| GET | `/api/devoluciones?estado=&q=&id_jefe=`, `/conteo` | Solo admin (lista y badge de pendientes) |
+| PUT | `/api/devoluciones/:id`, `/:id/recibir`, `/:id/no-procede` | Solo admin: cambiar jefe de grupo/promotor, registrar mercancía recibida, regresar (reactiva la cuenta) |
 
 ## Roles y Acceso
 
@@ -207,6 +210,13 @@ Cobradores y jefe_camioneta reciben datos filtrados por `rutas_asignadas` (array
 - Folio = `id_recibo` (consecutivo desde 0001). No se borran, se **cancelan** (quedan con sello CANCELADO) para que no haya huecos en la numeración.
 - Impresión (`utils/reciboDeposito.js`): hoja carta con **original y copia** (línea para recortar, firmas Entregó/Recibió), ticket 58mm y texto RawBT. Importe con letra con `utils/numeroALetras.js`. Datos fiscales/dirección de la empresa en `EMPRESA` del mismo archivo.
 - Migración `20261209180000_recibos_deposito`.
+
+### Devoluciones (`/devoluciones`, modelo `Devolucion`, `routes/devoluciones.js`, migración `20261221120000_devoluciones`)
+- Sustituye el formato físico "Control de Devoluciones" (N° cuenta, jefe de grupo, promotor, cliente, dirección, producto, fecha de ingreso, firma, fecha de salida, firma); antes la tarjeta física se perdía.
+- **Reporte** (Cobranza → "📦 Devolución" en la cuenta; cobrador, supervisor —solo sus rutas— y admin): motivo + comentario. En la misma transacción la cuenta y la venta se **cancelan** ("Producto devuelto — motivo"), así deja de salir en cobranza; los abonos se quedan como están. Sin señal entra a la cola offline (`POST_DEVOLUCION`, con `idempotency_key`).
+- Se copian al reportar: número de cuenta, cliente, dirección, producto, ruta y saldo (el formato no cambia si luego se edita el cliente). **Jefe de grupo** = `venta.id_jefe_camioneta`, **promotor** = `venta.id_vendedor`; el admin los puede cambiar mientras está pendiente. Se guardan `estado_cuenta_anterior` y `estatus_venta_anterior`.
+- Estados: `pendiente` → `recibida` (admin registra fecha de salida y cómo llegó: completa / incompleta / dañada, con nota obligatoria si no está completa) | `no_procede` (el cliente se queda con el producto: la cuenta y la venta vuelven a su estado anterior). Una cuenta solo puede tener una devolución pendiente.
+- Pantalla (solo admin, badge naranja de pendientes): pestañas por estado, filtro por jefe de grupo, días desde el ingreso (rojo a 7+). "🖨️ Imprimir control" (`utils/controlDevoluciones.js`) saca la hoja carta horizontal con las mismas columnas del formato para firmar a mano.
 
 ### Crédito Mayoristas (`/mayoristas`, modelos `Mayorista` y `MovimientoMayorista`)
 - Cuenta corriente por mayorista: `cargo` (se le fía) sube el saldo, `abono` lo baja. Solo admin.
