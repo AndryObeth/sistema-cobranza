@@ -611,6 +611,15 @@ router.put('/fusionar-valor', auth, async (req, res) => {
     // pero el dato real en la BD puede tener espacios al inicio/final que rompen
     // una comparación exacta — por eso se compara recortando ambos lados en JS
     // en vez de un "where: { in: valores_originales } }" directo.
+    // Rutas distintas nunca se fusionan (solo "c" / "C " → "C"): una fusión
+    // A/C/D/E/F/G → E dejó a los cobradores sin cartera.
+    if (campo === 'ruta') {
+      const norm = v => String(v).trim().toUpperCase()
+      if (valores_originales.some(v => norm(v) !== norm(valor_final))) {
+        return res.status(400).json({ error: 'No se pueden juntar rutas distintas. Para cambiar la ruta de clientes, edítalos uno por uno.' })
+      }
+    }
+
     const buscados = new Set(valores_originales.map(v => v.trim()))
     const candidatos = await prisma.cliente.findMany({
       where: { [campo]: { not: null } },

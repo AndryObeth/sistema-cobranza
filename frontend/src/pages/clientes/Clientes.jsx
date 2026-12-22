@@ -39,7 +39,10 @@ function agruparSimilares(valores) {
     for (let j = i + 1; j < n; j++) {
       const a = normalizados[i], b = normalizados[j]
       if (!a || !b) continue
-      const umbral = Math.min(a.length, b.length) < 6 ? 1 : 2
+      // Valores cortos (rutas "C", "E"…) solo se agrupan si son iguales:
+      // con 1 letra de diferencia se juntaban todas las rutas en una.
+      const corto = Math.min(a.length, b.length)
+      const umbral = corto < 4 ? 0 : corto < 6 ? 1 : 2
       if (a === b || distanciaEdicion(a, b) <= umbral) union(i, j)
     }
   }
