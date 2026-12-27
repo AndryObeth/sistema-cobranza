@@ -34,6 +34,43 @@ const INCLUDE = {
 const hoyMX = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' })
 const hoyTexto = () => new Date().toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City' })
 const agregarNota = (obs, nota) => (obs ? `${obs} | ${nota}` : nota)
+const folio = id => `DEV-${String(id).padStart(4, '0')}`
+const fmtMonto = n => '$' + parseFloat(n || 0).toFixed(2)
+
+// Manda a MP (Lista Negra) al cliente de una devolución: devuelve el producto
+// pero quedó debiendo / es mala paga. Mismos datos que "Cancelar cuenta → MP".
+async function crearMP(tx, dev, id_usuario, notaExtra) {
+  const cliente = await tx.cliente.findUnique({
+    where: { id_cliente: dev.id_cliente },
+    select: { nombre: true, alias: true, telefono: true, municipio: true, colonia: true },
+  })
+  const ultimo = await tx.pago.findFirst({
+    where: { id_cuenta: dev.id_cuenta, tipo_pago: { notIn: ['descuento', 'abono_no_reportado', 'ajuste_faltante'] } },
+    orderBy: { fecha_pago: 'desc' }, select: { monto_pago: true, fecha_pago: true },
+  })
+  const abonoStr = ultimo
+    ? `${fmtMonto(ultimo.monto_pago)} el ${new Date(ultimo.fecha_pago).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City' })}`
+    : 'sin abonos'
+  return tx.listaNegra.create({
+    data: {
+      nombre: cliente?.nombre || dev.nombre_cliente, alias: cliente?.alias, telefono: cliente?.telefono,
+      municipio: cliente?.municipio, colonia: cliente?.colonia,
+      motivo: `Mala paga — devolución (${dev.motivo})`,
+      observaciones: `Cuenta ${dev.numero_cuenta}, devolución ${folio(dev.id_devolucion)} (${dev.producto}). Saldo pendiente: ${fmtMonto(dev.saldo_al_reportar)}. Último abono: ${abonoStr}${notaExtra ? `. ${notaExtra}` : ''}`,
+      id_cliente: dev.id_cliente, numero_cuenta: dev.numero_cuenta,
+      saldo_pendiente: dev.saldo_al_reportar,
+      ultimo_abono_monto: ultimo?.monto_pago ?? null, ultimo_abono_fecha: ultimo?.fecha_pago ?? null,
+      id_usuario_registro: id_usuario,
+    },
+  })
+}
+
+// Clientes (de la lista) que ya están en MP activo
+async function idsEnMP(idsCliente) {
+  if (!idsCliente.length) return new Set()
+  const mp = await prisma.listaNegra.findMany({ where: { activo: true, id_cliente: { in: idsCliente } }, select: { id_cliente: true } })
+  return new Set(mp.map(m => m.id_cliente))
+}
 
 // POST /api/devoluciones — reportar { id_cuenta, motivo, comentario, idempotency_key }
 router.post('/', auth, async (req, res) => {
@@ -42,6 +79,8 @@ router.post('/', auth, async (req, res) => {
       return res.status(403).json({ error: 'No tienes permiso para reportar devoluciones' })
     }
     const { motivo, comentario, idempotency_key } = req.body
+    const esAdmin = req.usuario.rol === 'administrador'
+    const enviarMP = esAdmin && !!req.body.enviar_mp   // mandar a MP: solo admin
     const id_cuenta = parseInt(req.body.id_cuenta)
     if (!id_cuenta) return res.status(400).json({ error: 'Falta la cuenta' })
     if (!motivo || !String(motivo).trim()) return res.status(400).json({ error: 'Indica el motivo de la devolución' })
@@ -65,7 +104,10 @@ router.post('/', auth, async (req, res) => {
         !(req.usuario.rutas_asignadas || []).includes(cuenta.cliente?.ruta)) {
       return res.status(403).json({ error: 'La cuenta no es de tus rutas' })
     }
-    if (!ESTADOS_CARTERA.includes(cuenta.estado_cuenta)) {
+    // El admin puede registrar la devolución de una cuenta que ya se había
+    // cancelado a mano (antes de este módulo): no se vuelve a cancelar.
+    const yaCancelada = esAdmin && cuenta.estado_cuenta === 'cancelada'
+    if (!ESTADOS_CARTERA.includes(cuenta.estado_cuenta) && !yaCancelada) {
       return res.status(400).json({ error: `La cuenta ya está ${cuenta.estado_cuenta}` })
     }
     const yaPendiente = await prisma.devolucion.findFirst({ where: { id_cuenta, estado: 'pendiente' } })
@@ -102,14 +144,17 @@ router.post('/', auth, async (req, res) => {
         where: { id_cuenta },
         data: { estado_cuenta: 'cancelada', observaciones: agregarNota(cuenta.observaciones, nota) },
       })
-      await tx.venta.update({
-        where: { id_venta: cuenta.id_venta },
-        data: { estatus_venta: 'cancelada', motivo_cancelacion: motivoCompleto },
-      })
+      if (!yaCancelada) {
+        await tx.venta.update({
+          where: { id_venta: cuenta.id_venta },
+          data: { estatus_venta: 'cancelada', motivo_cancelacion: motivoCompleto },
+        })
+      }
+      if (enviarMP) await crearMP(tx, d, req.usuario.id)
       return d
     })
 
-    res.status(201).json(devolucion)
+    res.status(201).json({ ...devolucion, en_mp: enviarMP })
   } catch (error) {
     if (error.code === 'P2002' && req.body.idempotency_key) {
       const existente = await prisma.devolucion.findUnique({ where: { idempotency_key: req.body.idempotency_key }, include: INCLUDE })
@@ -140,9 +185,58 @@ router.get('/', auth, soloAdmin, async (req, res) => {
       orderBy: [{ fecha_ingreso: 'desc' }],
       take: 500,
     })
-    res.json(lista)
+    const enMP = await idsEnMP([...new Set(lista.map(d => d.id_cliente))])
+    res.json(lista.map(d => ({ ...d, en_mp: enMP.has(d.id_cliente) })))
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener devoluciones', detalle: error.message })
+  }
+})
+
+// GET /api/devoluciones/buscar-cuenta?q=120-E — para registrar desde esta
+// pantalla (incluye cuentas ya canceladas). Número exacto o sin letra.
+router.get('/buscar-cuenta', auth, soloAdmin, async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim()
+    if (!q) return res.json([])
+    const cuentas = await prisma.cuenta.findMany({
+      where: { OR: [
+        { numero_cuenta: { equals: q, mode: 'insensitive' } },
+        { numero_cuenta: { startsWith: q + '-', mode: 'insensitive' } },
+        { cliente: { nombre: { contains: q, mode: 'insensitive' } } },
+      ] },
+      select: {
+        id_cuenta: true, numero_cuenta: true, estado_cuenta: true, saldo_actual: true, id_cliente: true,
+        cliente: { select: { nombre: true, ruta: true } },
+        venta: { select: { detalles: { select: { producto: true, cantidad: true } } } },
+        devoluciones: { where: { estado: 'pendiente' }, select: { id_devolucion: true } },
+      },
+      orderBy: { id_cuenta: 'desc' }, take: 15,
+    })
+    const enMP = await idsEnMP([...new Set(cuentas.map(c => c.id_cliente))])
+    res.json(cuentas.map(c => ({
+      id_cuenta: c.id_cuenta, numero_cuenta: c.numero_cuenta, estado_cuenta: c.estado_cuenta,
+      saldo_actual: c.saldo_actual, nombre: c.cliente?.nombre, ruta: c.cliente?.ruta,
+      producto: (c.venta?.detalles || []).map(d => `${d.cantidad > 1 ? `${d.cantidad} ` : ''}${d.producto}`).join(', '),
+      devolucion_pendiente: c.devoluciones.length > 0,
+      en_mp: enMP.has(c.id_cliente),
+    })))
+  } catch (error) {
+    res.status(500).json({ error: 'Error al buscar la cuenta', detalle: error.message })
+  }
+})
+
+// POST /api/devoluciones/:id/mp — mandar a MP al cliente de una devolución
+router.post('/:id/mp', auth, soloAdmin, async (req, res) => {
+  try {
+    const dev = await prisma.devolucion.findUnique({ where: { id_devolucion: parseInt(req.params.id) } })
+    if (!dev) return res.status(404).json({ error: 'Devolución no encontrada' })
+    if ((await idsEnMP([dev.id_cliente])).size) return res.status(400).json({ error: 'El cliente ya está en MP' })
+    const notas = (req.body.notas || '').trim()
+    await prisma.$transaction(tx => crearMP(tx, dev, req.usuario.id, notas))
+    const act = await prisma.devolucion.findUnique({ where: { id_devolucion: dev.id_devolucion }, include: INCLUDE })
+    res.json({ ...act, en_mp: true })
+  } catch (error) {
+    res.status(500).json({ error: 'Error al mandar a MP', detalle: error.message })
   }
 })
 
@@ -229,16 +323,20 @@ router.put('/:id/no-procede', auth, soloAdmin, async (req, res) => {
       return res.status(400).json({ error: `La cuenta ya no está cancelada (está ${dev.cuenta.estado_cuenta}); revísala antes` })
     }
 
-    const nota = `Devolución no procedió (${hoyTexto()}, ${req.usuario.nombre}): ${notas}. Cuenta reactivada`
+    // Si la cuenta ya estaba cancelada antes de la devolución, se queda cancelada
+    const reactiva = dev.estado_cuenta_anterior !== 'cancelada'
+    const nota = `Devolución no procedió (${hoyTexto()}, ${req.usuario.nombre}): ${notas}.${reactiva ? ' Cuenta reactivada' : ''}`
     const actualizada = await prisma.$transaction(async (tx) => {
       await tx.cuenta.update({
         where: { id_cuenta: dev.id_cuenta },
         data: { estado_cuenta: dev.estado_cuenta_anterior, observaciones: agregarNota(dev.cuenta.observaciones, nota) },
       })
-      await tx.venta.update({
-        where: { id_venta: dev.cuenta.id_venta },
-        data: { estatus_venta: dev.estatus_venta_anterior, motivo_cancelacion: null },
-      })
+      if (reactiva) {
+        await tx.venta.update({
+          where: { id_venta: dev.cuenta.id_venta },
+          data: { estatus_venta: dev.estatus_venta_anterior, motivo_cancelacion: null },
+        })
+      }
       return tx.devolucion.update({
         where: { id_devolucion: id },
         data: { estado: 'no_procede', fecha_salida: new Date(), notas_cierre: notas, id_cerro: req.usuario.id },

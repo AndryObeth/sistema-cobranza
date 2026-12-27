@@ -136,6 +136,7 @@ El middleware `auth.js` solo usa el JWT para probar identidad (`decoded.id`); en
 | PUT | `/api/auditorias/:id/resolver`, `/:id/cancelar` | Solo admin |
 | POST | `/api/devoluciones` | Reportar devolución (cobrador/supervisor en sus rutas, admin). `{ id_cuenta, motivo, comentario, idempotency_key }`; cancela la cuenta al instante |
 | GET | `/api/devoluciones?estado=&q=&id_jefe=`, `/conteo` | Solo admin (lista y badge de pendientes) |
+| GET/POST | `/api/devoluciones/buscar-cuenta?q=`, `/:id/mp` | Solo admin: buscar cuenta para registrar (incluye canceladas) y mandar al cliente a MP |
 | PUT | `/api/devoluciones/:id`, `/:id/recibir`, `/:id/no-procede` | Solo admin: cambiar jefe de grupo/promotor, registrar mercancía recibida, regresar (reactiva la cuenta) |
 
 ## Roles y Acceso
@@ -218,6 +219,8 @@ Cobradores y jefe_camioneta reciben datos filtrados por `rutas_asignadas` (array
 - Estados: `pendiente` → `recibida` (admin registra fecha de salida y cómo llegó: completa / incompleta / dañada, con nota obligatoria si no está completa) | `no_procede` (el cliente se queda con el producto: la cuenta y la venta vuelven a su estado anterior). Una cuenta solo puede tener una devolución pendiente.
 - Pantalla (solo admin, badge naranja de pendientes): pestañas por estado, filtro por jefe de grupo, días desde el reporte (rojo a 7+). "🖨️ Imprimir control" (`utils/controlDevoluciones.js`) saca la hoja carta horizontal con las columnas del formato para firmar a mano.
 - Nombres en pantalla: `fecha_ingreso` (BD) = **fecha de reporte**; `fecha_salida` (BD) = **fecha de ingreso a bodega** (la mercancía regresa a bodega). Los campos de BD no se renombraron.
+- **Registrar desde la pantalla** (admin, "+ Registrar devolución"): busca la cuenta (`GET /devoluciones/buscar-cuenta?q=`, número exacto o sin letra, o nombre) y la registra con el mismo `POST /devoluciones`. El admin puede registrar cuentas **ya canceladas** a mano (no se vuelven a cancelar ni se toca el motivo de la venta; `estado_cuenta_anterior = cancelada`, así "no procede" las deja canceladas).
+- **Devolución + MP** (mala paga que además devuelve el producto): `enviar_mp: true` en el POST (solo admin; de cobrador/supervisor se ignora) o después `POST /devoluciones/:id/mp` (`{ notas }`). Crea el registro en Lista Negra como "Cancelar cuenta → MP": saldo al reportar, último abono, `id_cliente`, `numero_cuenta` y en observaciones el folio y producto. No duplica si el cliente ya está en MP activo. La lista trae `en_mp` (chip "🚫 En MP").
 - Folio `DEV-0001` (= `id_devolucion`). Al registrar el ingreso a bodega el modal se queda abierto con "🧾 Compartir ticket (RawBT)" (`utils/ticketDevolucion.js`, texto 32 columnas sin acentos: folio, fechas, cuenta, cliente, producto, cómo llegó, motivo, promotor, jefe de grupo, quién recibió y firmas Entregó/Recibió). Se reimprime con "🧾 Ticket" en las recibidas.
 
 ### Crédito Mayoristas (`/mayoristas`, modelos `Mayorista` y `MovimientoMayorista`)
