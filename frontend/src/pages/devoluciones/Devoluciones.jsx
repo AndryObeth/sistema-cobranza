@@ -3,6 +3,7 @@ import Layout from '../../components/Layout.jsx'
 import api from '../../api.js'
 import { incluyeTexto, empiezaCon } from '../../utils/texto.js'
 import { imprimirControlDevoluciones } from '../../utils/controlDevoluciones.js'
+import { compartirTicketDevolucion, folioDevolucion } from '../../utils/ticketDevolucion.js'
 
 // Control de devoluciones (solo admin). El cobrador/supervisor la reporta en
 // Cobranza (la cuenta se cancela al instante); aquí se sigue hasta que la
@@ -189,7 +190,7 @@ export default function Devoluciones() {
                         {dias === 0 ? 'hoy' : `${dias} día${dias === 1 ? '' : 's'}`}
                       </span>
                     )}
-                    <span className="text-xs text-gray-400 ml-auto">Folio {String(d.id_devolucion).padStart(4, '0')}</span>
+                    <span className="text-xs text-gray-400 ml-auto">Folio {folioDevolucion(d.id_devolucion)}</span>
                   </div>
                   <p className="font-semibold text-gray-800">{d.nombre_cliente}</p>
                   {d.direccion && <p className="text-xs text-gray-500">{d.direccion}</p>}
@@ -198,7 +199,7 @@ export default function Devoluciones() {
                     <p><span className="text-gray-500">Producto:</span> {d.producto}</p>
                     <p><span className="text-gray-500">Motivo:</span> {d.motivo}{d.comentario ? ` — ${d.comentario}` : ''}</p>
                     <p className="text-xs text-gray-500 mt-0.5">
-                      Saldo al reportar {fmt(d.saldo_al_reportar)} · Reportó {d.reporta?.nombre?.trim()} · Ingreso {fmtFecha(d.fecha_ingreso)}
+                      Saldo al reportar {fmt(d.saldo_al_reportar)} · Reportó {d.reporta?.nombre?.trim()} · Reportada {fmtFecha(d.fecha_ingreso)}
                     </p>
                   </div>
 
@@ -235,9 +236,14 @@ export default function Devoluciones() {
 
                   {d.estado === 'recibida' && (
                     <div className="mt-3 bg-green-50 border border-green-200 rounded-lg p-2.5 text-sm text-green-800">
-                      Mercancía recibida el <b>{fmtFecha(d.fecha_salida)}</b> · {MERCANCIA[d.estado_mercancia] || d.estado_mercancia}
-                      {d.notas_cierre && <span className="block text-xs mt-0.5">{d.notas_cierre}</span>}
-                      <span className="block text-xs text-green-700/80 mt-0.5">Registró {d.cerro?.nombre?.trim()}</span>
+                      <div className="flex items-start gap-2">
+                        <div className="flex-1">
+                          Ingresó a bodega el <b>{fmtFecha(d.fecha_salida)}</b> · {MERCANCIA[d.estado_mercancia] || d.estado_mercancia}
+                          {d.notas_cierre && <span className="block text-xs mt-0.5">{d.notas_cierre}</span>}
+                          <span className="block text-xs text-green-700/80 mt-0.5">Registró {d.cerro?.nombre?.trim()}</span>
+                        </div>
+                        <BotonTicket dev={d} chico />
+                      </div>
                     </div>
                   )}
                   {d.estado === 'no_procede' && (
@@ -300,18 +306,33 @@ function ModalRecibir({ dev, onCerrar, onListo }) {
   const [notas, setNotas] = useState('')
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState('')
+  const [registrada, setRegistrada] = useState(null)
   const faltaNota = mercancia !== 'completa' && !notas.trim()
 
   const guardar = async () => {
     setGuardando(true); setError('')
     try {
       const r = await api.put(`/devoluciones/${dev.id_devolucion}/recibir`, { fecha_salida: fecha, estado_mercancia: mercancia, notas }, { timeout: 15000 })
-      onListo(r.data)
+      setRegistrada(r.data)
     } catch (e) {
       setError(e.response?.data?.error || 'No se pudo guardar')
       setGuardando(false)
     }
   }
+
+  // Ya guardado: se queda abierto para compartir el ticket (el share necesita el clic)
+  if (registrada) return (
+    <Modal titulo="✅ Ingreso a bodega registrado" sub={<><span className="font-mono text-blue-600">{registrada.numero_cuenta}</span> · {registrada.nombre_cliente}</>}
+      pie={<button onClick={() => onListo(registrada)} className="px-5 py-2 text-sm text-gray-600">Cerrar</button>}>
+      <div className="text-sm text-gray-700 space-y-0.5">
+        <p><span className="text-gray-500">Folio:</span> <b>{folioDevolucion(registrada.id_devolucion)}</b></p>
+        <p><span className="text-gray-500">Fecha de ingreso:</span> {fmtFecha(registrada.fecha_salida)}</p>
+        <p><span className="text-gray-500">Promotor:</span> {registrada.promotor?.nombre?.trim() || '—'}</p>
+        <p><span className="text-gray-500">Jefe de grupo:</span> {registrada.jefe_grupo?.nombre?.trim() || '—'}</p>
+      </div>
+      <BotonTicket dev={registrada} />
+    </Modal>
+  )
 
   return (
     <Modal titulo="✅ Mercancía recibida" sub={<><span className="font-mono text-blue-600">{dev.numero_cuenta}</span> · {dev.nombre_cliente}</>}
@@ -319,12 +340,12 @@ function ModalRecibir({ dev, onCerrar, onListo }) {
         <button onClick={onCerrar} disabled={guardando} className="px-4 py-2 text-sm text-gray-600">Volver</button>
         <button onClick={guardar} disabled={guardando || faltaNota || !fecha}
           className="px-5 py-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-300 text-white text-sm font-semibold rounded-lg">
-          {guardando ? 'Guardando…' : 'Registrar salida'}
+          {guardando ? 'Guardando…' : 'Registrar ingreso'}
         </button>
       </>}>
       <p className="text-sm text-gray-700"><span className="text-gray-500">Producto:</span> {dev.producto}</p>
       <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">Fecha de salida</label>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Fecha de ingreso a bodega</label>
         <input type="date" value={fecha} min={ingreso} max={hoyISO()} onChange={e => setFecha(e.target.value)}
           className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" />
       </div>
@@ -346,9 +367,36 @@ function ModalRecibir({ dev, onCerrar, onListo }) {
         <textarea value={notas} onChange={e => setNotas(e.target.value)} rows={2}
           className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm resize-none" />
       </div>
-      <p className="text-xs text-gray-500">Recuerda firmar la salida en el formato impreso.</p>
+      <p className="text-xs text-gray-500">Recuerda firmar el ingreso en el formato impreso. Al registrar podrás compartir el ticket a RawBT.</p>
       {error && <p className="text-sm text-red-700 bg-red-50 rounded-lg px-3 py-2">{error}</p>}
     </Modal>
+  )
+}
+
+function BotonTicket({ dev, chico }) {
+  const [aviso, setAviso] = useState('')
+  const compartir = async () => {
+    try {
+      const r = await compartirTicketDevolucion(dev)
+      setAviso(r === 'copiado' ? 'Ticket copiado' : '')
+    } catch (e) {
+      setAviso('No se pudo compartir: ' + e.message)
+    }
+  }
+  if (chico) return (
+    <button onClick={compartir} title={aviso || 'Compartir ticket (RawBT)'}
+      className="shrink-0 text-xs border border-green-300 bg-white text-green-700 hover:bg-green-100 px-2.5 py-1.5 rounded-lg font-medium">
+      {aviso === 'Ticket copiado' ? '✓ Copiado' : '🧾 Ticket'}
+    </button>
+  )
+  return (
+    <div>
+      <button onClick={compartir}
+        className="w-full bg-gray-900 hover:bg-black text-white py-2.5 rounded-lg text-sm font-semibold">
+        🧾 Compartir ticket (RawBT)
+      </button>
+      {aviso && <p className="text-xs text-gray-500 mt-1 text-center">{aviso}</p>}
+    </div>
   )
 }
 

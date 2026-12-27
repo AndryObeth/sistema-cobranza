@@ -194,9 +194,9 @@ router.put('/:id/recibir', auth, soloAdmin, async (req, res) => {
     }
     const ingresoMX = new Date(dev.fecha_ingreso).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' })
     if (fecha_salida && fecha_salida < ingresoMX) {
-      return res.status(400).json({ error: 'La fecha de salida no puede ser antes de la de ingreso' })
+      return res.status(400).json({ error: 'La fecha de ingreso a bodega no puede ser antes del reporte' })
     }
-    if (fecha > new Date()) return res.status(400).json({ error: 'La fecha de salida no puede ser futura' })
+    if (fecha > new Date()) return res.status(400).json({ error: 'La fecha de ingreso a bodega no puede ser futura' })
 
     const actualizada = await prisma.devolucion.update({
       where: { id_devolucion: id },

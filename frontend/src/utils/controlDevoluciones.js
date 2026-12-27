@@ -1,8 +1,8 @@
 // Hoja imprimible "Control de Devoluciones": mismas columnas que el formato
 // físico (N° de cuenta, Jefe de grupo, Promotor, Cliente, Dirección,
-// Producto, Fecha de ingreso, Firma, Fecha de salida, Firma). Las firmas se
-// hacen a mano: al entregar la tarjeta al jefe de grupo (ingreso) y cuando
-// regresa la mercancía (salida).
+// Producto, Fecha de reporte, Firma, Fecha de ingreso a bodega, Firma). Las
+// firmas se hacen a mano: al entregar la tarjeta al jefe de grupo (reporte) y
+// cuando la mercancía entra a bodega (ingreso).
 import { cargarRecursosTicket } from './ticket.js'
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
@@ -17,7 +17,7 @@ export async function imprimirControlDevoluciones(lista, { subtitulo = '', filas
 
   const filas = lista.map(d => `
     <tr>
-      <td class="nw b">${esc(d.numero_cuenta)}</td>
+      <td class="nw b">${esc(d.numero_cuenta)}<div class="sub">DEV-${String(d.id_devolucion).padStart(4, '0')}</div></td>
       <td>${esc(d.jefe_grupo?.nombre?.trim() || '')}</td>
       <td>${esc(d.promotor?.nombre?.trim() || '')}</td>
       <td>${esc(d.nombre_cliente)}</td>
@@ -66,7 +66,7 @@ export async function imprimirControlDevoluciones(lista, { subtitulo = '', filas
     </colgroup>
     <thead><tr>
       <th>N° De<br>Cuenta</th><th>Jefe de<br>Grupo</th><th>Promotor</th><th>Nombre Del Cliente</th><th>Dirección</th>
-      <th>Producto</th><th>Fecha De<br>Ingreso</th><th>Firma</th><th>Fecha de<br>Salida</th><th>Firma</th>
+      <th>Producto</th><th>Fecha De<br>Reporte</th><th>Firma</th><th>Fecha Ingreso<br>a Bodega</th><th>Firma</th>
     </tr></thead>
     <tbody>${filas}</tbody>
   </table>
