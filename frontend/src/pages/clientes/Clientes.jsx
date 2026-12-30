@@ -1,10 +1,11 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import Layout from '../../components/Layout.jsx'
 import api from '../../api.js'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { encodePlusCode, decodePlusCode, normalizePlusCode } from '../../utils/plusCode.js'
 import { sinAcentos, fonetico, coincideNombre } from '../../utils/texto.js'
 import UbicacionesPanel from '../../components/UbicacionesPanel.jsx'
+import { encolarCliente, encolarClienteCompleto, clientesEnCola } from '../../utils/offlineQueue.js'
 
 const fmt = n => `$${parseFloat(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`
 const fmtFecha = f => f ? new Date(f).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City' }) : '—'
@@ -512,6 +513,9 @@ export default function Clientes() {
   const esJefe = usuario?.rol === 'jefe_camioneta'
   const puedeEditarFila = esAdmin || esJefe
   const [avisoAlta, setAvisoAlta]           = useState('')
+  // Altas hechas sin señal que siguen en la cola offline (se muestran "por subir")
+  const [enCola, setEnCola]                 = useState(() => clientesEnCola())
+  const idempotencyAltaRef                  = useRef(null)
 
   const [clientes, setClientes]             = useState([])
   const [filtroExp, setFiltroExp]           = useState('')
@@ -556,6 +560,12 @@ export default function Clientes() {
   const [fusionandoManual, setFusionandoManual] = useState(false)
 
   useEffect(() => { cargarClientes(); cargarMP() }, [])
+  // Al subirse la cola: refrescar la lista y quitar los "por subir"
+  useEffect(() => {
+    const alSincronizar = () => { setEnCola(clientesEnCola()); cargarClientes() }
+    window.addEventListener('offline-sync-completado', alSincronizar)
+    return () => window.removeEventListener('offline-sync-completado', alSincronizar)
+  }, [])
 
   const cargarMP = async () => {
     try {
@@ -739,6 +749,12 @@ export default function Clientes() {
       }
     }
     const filas = clientes.map(c => ({ ...c, mp: mpDeCliente.get(c.id_cliente) || null }))
+    for (const c of enCola) {
+      filas.unshift({
+        ...c, id_cliente: `local-${c.idempotency_key}`, local: true, sinExpediente: true,
+        numero_expediente: '', estado_cliente: null, mp: null,
+      })
+    }
     for (const r of (esJefe ? [] : sueltos)) {
       filas.push({
         id_cliente: `mp-${r.id_lista_negra}`, sinExpediente: true,
@@ -749,7 +765,7 @@ export default function Clientes() {
     }
     const totalMP = filas.filter(f => f.mp).length
     return { filasTodas: filas, totalActivos: filas.length - totalMP, totalMP }
-  }, [clientes, listaMP, esJefe])
+  }, [clientes, listaMP, esJefe, enCola])
 
   const clientesFiltrados = filasTodas.filter(c => {
     if (vista === 'activos' && c.mp)  return false
@@ -762,6 +778,10 @@ export default function Clientes() {
   const totalVista = vista === 'activos' ? totalActivos : vista === 'mp' ? totalMP : filasTodas.length
 
   const abrirFila = (c) => {
+    if (c.local) {
+      alert(`⏳ ${c.nombre}\n\nSe registró sin señal y se sube solo en cuanto haya internet. Al subirse le toca su número de expediente.${c._op?.error && !c._op?.errorEsDeRed ? `\n\n⚠ El servidor lo rechazó: ${c._op.error}` : ''}`)
+      return
+    }
     if (c.sinExpediente) {
       const r = c.mp.registro
       alert(`⛔ MP — NO VENDER\n\n${r.nombre}${r.municipio ? ` (${r.municipio})` : ''}\n\nMotivo: ${r.motivo}${r.observaciones ? `\n\n${r.observaciones}` : ''}\n\nRegistrado en Lista Negra (sin expediente en Clientes).`)
@@ -771,6 +791,9 @@ export default function Clientes() {
   }
 
   const badgeMP = (c) => {
+    if (c.local) return (
+      <span className="inline-flex items-center ml-2 px-2 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-700 align-middle">⏳ por subir</span>
+    )
     if (!c.mp) return null
     const posible = c.mp.nivel === 'posible'
     return (
@@ -827,6 +850,7 @@ export default function Clientes() {
     setForm(FORM_VACIO)
     setPreviewPC(null)
     setError('')
+    idempotencyAltaRef.current = null
   }
 
   const obtenerMiUbicacionPC = useCallback(() => {
@@ -880,10 +904,34 @@ export default function Clientes() {
         if (coords) { payload.latitud = coords.lat; payload.longitud = coords.lng }
       }
 
+      if (!clienteEditando) {
+        // Una clave por alta: si se reintenta (o sube la cola) no se duplica
+        if (!idempotencyAltaRef.current) idempotencyAltaRef.current = crypto.randomUUID()
+        payload.idempotency_key = idempotencyAltaRef.current
+      }
+      const sinSenal = (err) => !err.response
       if (clienteEditando) {
-        await api.put(`/clientes/${clienteEditando}`, payload)
+        try {
+          await api.put(`/clientes/${clienteEditando}`, payload, { timeout: 15000 })
+        } catch (err) {
+          if (!sinSenal(err)) throw err
+          encolarClienteCompleto({ id_cliente: clienteEditando, form: payload, _meta: { cliente_nombre: payload.nombre } })
+          setAvisoAlta('📶 Sin señal: la corrección se guardó en el celular y se sube sola al haber internet.')
+          setTimeout(() => setAvisoAlta(''), 8000)
+        }
       } else {
-        const r = await api.post('/clientes', payload)
+        let r
+        try {
+          r = await api.post('/clientes', payload, { timeout: 15000 })
+        } catch (err) {
+          if (!sinSenal(err)) throw err
+          encolarCliente(payload)
+          setEnCola(clientesEnCola())
+          setAvisoAlta(`📶 Sin señal: ${payload.nombre} se guardó en el celular y se sube solo al haber internet. Ya le puedes capturar la venta.`)
+          setTimeout(() => setAvisoAlta(''), 10000)
+          cerrarModal()
+          return
+        }
         if (esJefe) {
           setAvisoAlta(`📝 ${r.data.nombre} (exp. ${r.data.numero_expediente}) quedó registrado. La oficina revisará sus datos para autorizarlo; ya le puedes capturar la venta.`)
           setTimeout(() => setAvisoAlta(''), 8000)

@@ -65,13 +65,27 @@ export default defineConfig({
             },
           },
           {
+            // Lista ligera para elegir cliente en Ventas y municipios/colonias del formulario.
+            // Va ANTES que la regla general: antes compartían la única entrada de
+            // api-clientes y se borraban entre sí (abrir Ventas tiraba la lista de Clientes).
+            urlPattern: ({ url }) => /\/api\/clientes\/(opciones|valores-distintos)/.test(url.pathname),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'api-clientes-aux',
+              networkTimeoutSeconds: 10,
+              expiration: { maxEntries: 5, maxAgeSeconds: 60 * 60 * 24 * 7 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
             // GET /api/clientes
             urlPattern: ({ url }) => url.pathname.includes('/api/clientes') && !url.pathname.includes('/importar'),
             handler: 'NetworkFirst',
             options: {
               cacheName: 'api-clientes',
               networkTimeoutSeconds: 10,
-              expiration: { maxEntries: 1, maxAgeSeconds: 60 * 60 * 24 * 7 },
+              // Lista + algunos expedientes abiertos (con 1, abrir un expediente tiraba la lista)
+              expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 7 },
               cacheableResponse: { statuses: [0, 200] },
             },
           },
@@ -141,6 +155,50 @@ export default defineConfig({
               cacheName: 'api-verificacion',
               networkTimeoutSeconds: 20,
               expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 12 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            // Catálogo de productos (capturar ventas en campo sin señal)
+            urlPattern: ({ url }) => url.pathname.includes('/api/productos'),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'api-productos',
+              networkTimeoutSeconds: 10,
+              expiration: { maxEntries: 5, maxAgeSeconds: 60 * 60 * 24 * 14 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            // Vendedores / jefes de grupo / cobradores para el formulario de venta (?rol=...)
+            urlPattern: ({ url }) => /\/api\/usuarios\/?$/.test(url.pathname),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'api-usuarios',
+              networkTimeoutSeconds: 10,
+              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 14 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            // Devoluciones (el jefe de grupo las consulta en campo)
+            urlPattern: ({ url }) => /\/api\/devoluciones(\/conteo)?\/?$/.test(url.pathname),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'api-devoluciones',
+              networkTimeoutSeconds: 10,
+              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 7 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            // Lista Negra (no venderle a un MP en campo)
+            urlPattern: ({ url }) => /\/api\/lista-negra\/?$/.test(url.pathname),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'api-lista-negra',
+              networkTimeoutSeconds: 10,
+              expiration: { maxEntries: 2, maxAgeSeconds: 60 * 60 * 24 * 7 },
               cacheableResponse: { statuses: [0, 200] },
             },
           },

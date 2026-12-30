@@ -351,15 +351,16 @@ router.post('/', auth, async (req, res) => {
   try {
     const b = req.body
 
-    const ultimo = await prisma.cliente.findFirst({
-      orderBy: { numero_expediente: 'desc' },
-      select:  { numero_expediente: true }
-    })
-    const siguiente = ultimo ? parseInt(ultimo.numero_expediente, 10) + 1 : 1
-    const numero_expediente = String(siguiente).padStart(4, '0')
+    // Idempotencia: el alta hecha sin señal se reintenta desde la cola offline
+    // con la misma clave; si ya llegó, se devuelve el cliente que se creó.
+    const idempotency_key = typeof b.idempotency_key === 'string' && b.idempotency_key ? b.idempotency_key : null
+    if (idempotency_key) {
+      const existente = await prisma.cliente.findUnique({ where: { idempotency_key } })
+      if (existente) return res.status(200).json(existente)
+    }
 
     const data = {
-      numero_expediente,
+      idempotency_key,
       nombre:                  String(b.nombre || '').replace(/\s+/g, ' ').trim(),
       alias:                   b.alias                   || null,
       telefono:                b.telefono                || null,
@@ -382,9 +383,29 @@ router.post('/', auth, async (req, res) => {
     if (b.longitud != null) data.longitud = parseFloat(b.longitud)
     if (b.plus_code)        data.plus_code = b.plus_code
 
-    const cliente = await prisma.cliente.create({ data })
+    // Al subir la cola varias altas pueden llegar juntas y tomar el mismo
+    // número de expediente (choca con el índice único): se reintenta con el siguiente.
+    let cliente
+    for (let intento = 0; ; intento++) {
+      const ultimo = await prisma.cliente.findFirst({
+        orderBy: { numero_expediente: 'desc' },
+        select:  { numero_expediente: true }
+      })
+      const siguiente = (ultimo ? parseInt(ultimo.numero_expediente, 10) + 1 : 1) + intento
+      try {
+        cliente = await prisma.cliente.create({ data: { ...data, numero_expediente: String(siguiente).padStart(4, '0') } })
+        break
+      } catch (e) {
+        if (e.code === 'P2002' && String(e.meta?.target).includes('numero_expediente') && intento < 5) continue
+        throw e
+      }
+    }
     res.status(201).json(cliente)
   } catch (error) {
+    if (error.code === 'P2002' && String(error.meta?.target).includes('idempotency_key') && req.body.idempotency_key) {
+      const existente = await prisma.cliente.findUnique({ where: { idempotency_key: req.body.idempotency_key } })
+      if (existente) return res.status(200).json(existente)
+    }
     res.status(500).json({ error: 'Error al crear cliente', detalle: error.message })
   }
 })

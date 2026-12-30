@@ -36,7 +36,7 @@ const NOMBRE_OP = {
   POST_PAGO: '💵 Pago', POST_VISITA: '📝 Visita', PUT_DIA: '📅 Día de cobranza', PUT_UBICACION: '📍 Ubicación',
   UBICACION_NOMBRADA: '📍 Ubicación / domicilio', PUT_CLIENTE_COMPLETO: '👤 Datos del cliente', PUT_FRECUENCIA: '🔁 Frecuencia',
   POST_VERIFICACION: '🔍 Primera visita', PUT_ARQUEO: '🕵️ Arqueo de supervisión', POST_LIQUIDACION_ANTICIPADA: '💰 Liquidación anticipada',
-  POST_DEVOLUCION: '📦 Devolución',
+  POST_DEVOLUCION: '📦 Devolución', POST_CLIENTE: '👤 Alta de cliente', POST_VENTA: '🧾 Venta',
 }
 const RESULTADO_ARQUEO = { revisada: 'tarjeta revisada', sin_tarjeta: 'no tiene tarjeta', no_localizado: 'no localizado' }
 function detalleOperacion(op) {
@@ -48,6 +48,8 @@ function detalleOperacion(op) {
   if (op.tipo === 'POST_PAGO' && d.monto_pago != null) partes.push(`$${parseFloat(d.monto_pago).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`)
   if (op.tipo === 'POST_PAGO' && d.id_auditoria) partes.push('abono en supervisión')
   if (op.tipo === 'POST_DEVOLUCION' && d.motivo) partes.push(d.motivo)
+  if (op.tipo === 'POST_VENTA' && d.payload?.precio_final_total != null) partes.push(`$${parseFloat(d.payload.precio_final_total).toLocaleString('es-MX')}`)
+  if (op.tipo === 'POST_VENTA' && d.cliente_local) partes.push('cliente nuevo')
   if (op.tipo === 'PUT_ARQUEO') {
     partes.push(`arqueo #${d.id_auditoria}`)
     if (d.payload?.resultado) partes.push(RESULTADO_ARQUEO[d.payload.resultado] || d.payload.resultado)
@@ -143,6 +145,10 @@ export default function Layout({ children }) {
     'api-visitas-cuenta', 'api-visitas-agenda', 'api-ubicaciones-cliente',
     'api-verificacion', 'api-auditorias',
   ]
+  // Catálogos para trabajar en campo (productos, vendedores/jefes, devoluciones,
+  // lista negra): se conservan al actualizar la app, pero NO se borran al
+  // sincronizar (sin ellos el jefe de grupo no puede capturar una venta offline).
+  const CACHES_CATALOGO = ['api-productos', 'api-usuarios', 'api-devoluciones', 'api-lista-negra', 'api-clientes-aux']
 
   // Después de sincronizar la cola offline, el caché NetworkFirst de estas
   // listas puede seguir teniendo la respuesta de ANTES del cambio (la
@@ -382,7 +388,7 @@ export default function Layout({ children }) {
       }
       if ('caches' in window) {
         const keys = await caches.keys()
-        const aBorrar = keys.filter(k => !CACHES_DE_DATOS.includes(k))
+        const aBorrar = keys.filter(k => !CACHES_DE_DATOS.includes(k) && !CACHES_CATALOGO.includes(k))
         await Promise.all(aBorrar.map(k => caches.delete(k)))
       }
     } finally {

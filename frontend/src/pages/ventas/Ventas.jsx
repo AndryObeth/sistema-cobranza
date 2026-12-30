@@ -3,6 +3,13 @@ import Layout from '../../components/Layout.jsx'
 import api from '../../api.js'
 import { useAuth } from '../../context/AuthContext.jsx'
 import { incluyeTexto, empiezaCon } from '../../utils/texto.js'
+import { encolarVenta, clientesEnCola, ventasEnCola, idClienteSubido } from '../../utils/offlineQueue.js'
+
+// Clientes dados de alta sin señal (cola offline): se pueden elegir para la venta
+const conClientesEnCola = (lista) => [
+  ...clientesEnCola().map(c => ({ id_cliente: `local:${c.idempotency_key}`, nombre: c.nombre, numero_expediente: '⏳ por subir' })),
+  ...lista,
+]
 
 // Fecha local (no UTC): toISOString() se adelanta un día a partir de las 6pm
 // hora México, porque México está en UTC-6 y ahí ya es el día siguiente en UTC.
@@ -46,6 +53,13 @@ export default function Ventas() {
   // Misma clave en todos los reintentos manuales de un mismo formulario
   // abierto, para que una respuesta perdida por señal mala no triplique la venta.
   const idempotencyKeyVentaRef = useRef(null)
+  const [ventasPorSubir, setVentasPorSubir] = useState(() => ventasEnCola().length)
+  const [avisoVenta, setAvisoVenta] = useState('')
+  useEffect(() => {
+    const alSincronizar = () => { setVentasPorSubir(ventasEnCola().length); cargarDatos() }
+    window.addEventListener('offline-sync-completado', alSincronizar)
+    return () => window.removeEventListener('offline-sync-completado', alSincronizar)
+  }, [])
   const [vista, setVista] = useState('activa') // 'activa' | 'liquidada' | 'cancelada'
   const [busqueda, setBusqueda] = useState('')
 
@@ -150,7 +164,7 @@ export default function Ventas() {
       api.get('/clientes/opciones', { timeout: 30000 }),
     ])
     if (rv.status === 'fulfilled') setVentas(rv.value.data)
-    if (rc.status === 'fulfilled') setClientes(rc.value.data)
+    setClientes(conClientesEnCola(rc.status === 'fulfilled' ? rc.value.data : []))
     setCargando(false)
   }
 
@@ -158,7 +172,7 @@ export default function Ventas() {
     setCargandoModal(true)
     setErrorModal('')
     // Clientes otra vez al abrir: así aparece el que se acaba de registrar
-    api.get('/clientes/opciones', { timeout: 30000 }).then(r => setClientes(r.data)).catch(() => {})
+    api.get('/clientes/opciones', { timeout: 30000 }).then(r => setClientes(conClientesEnCola(r.data))).catch(() => setClientes(prev => conClientesEnCola(prev.filter(c => !String(c.id_cliente).startsWith('local:')))))
     const [rp, rvend, rjefes, rcob] = await Promise.allSettled([
       api.get('/productos'),
       api.get('/usuarios?rol=vendedor'),
@@ -244,8 +258,18 @@ export default function Ventas() {
 
       if (!idempotencyKeyVentaRef.current) idempotencyKeyVentaRef.current = crypto.randomUUID()
 
+      // Cliente dado de alta sin señal: si ya se subió se usa su id real; si
+      // no, la venta se guarda en la cola y se sube después de él.
+      let clienteLocal = null
+      let idCliente = form.id_cliente
+      if (String(idCliente).startsWith('local:')) {
+        const clave = String(idCliente).slice(6)
+        const subido = idClienteSubido(clave)
+        if (subido) idCliente = subido
+        else clienteLocal = clave
+      }
       const payload = {
-        id_cliente: parseInt(form.id_cliente),
+        id_cliente: clienteLocal ? null : parseInt(idCliente),
         tipo_venta: form.tipo_venta,
         plan_venta: form.plan_venta,
         precio_original_total: calculos.precio_original_total,
@@ -278,14 +302,29 @@ export default function Ventas() {
         if (esAdmin && clienteMigrado) payload.cliente_migrado = true
       }
 
-      const res = await api.post('/ventas', payload, { timeout: 15000 })
+      const guardarSinSenal = () => {
+        encolarVenta(payload, { cliente_local: clienteLocal, cliente_nombre: busquedaCliente.split(' — ')[0] })
+        setVentasPorSubir(ventasEnCola().length)
+        setAvisoVenta('📶 Sin señal: la venta se guardó en el celular y se sube sola al haber internet.')
+        setTimeout(() => setAvisoVenta(''), 10000)
+        cerrarModal()
+      }
+      if (clienteLocal) { guardarSinSenal(); return }
+      let res
+      try {
+        res = await api.post('/ventas', payload, { timeout: 15000 })
+      } catch (err) {
+        if (err.response) throw err
+        guardarSinSenal()
+        return
+      }
       // Mostrarla ya, sin esperar una nueva consulta que puede tardar/quedar
       // en caché con señal lenta y hacer que "no aparezca hasta refrescar".
       setVentas(prev => [res.data.venta, ...prev])
       cerrarModal()
       cargarDatos()
-    } catch {
-      setError('Error al registrar venta')
+    } catch (err) {
+      setError(err.response?.data?.error || 'Error al registrar venta')
     } finally {
       setGuardando(false)
     }
@@ -417,6 +456,12 @@ export default function Ventas() {
 
   return (
     <Layout>
+      {avisoVenta && <p className="mb-3 text-sm text-green-800 bg-green-50 border border-green-200 rounded-lg px-3 py-2">{avisoVenta}</p>}
+      {ventasPorSubir > 0 && (
+        <p className="mb-3 text-sm text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
+          ⏳ {ventasPorSubir} venta(s) guardadas sin señal — se suben solas al haber internet (no las vuelvas a capturar)
+        </p>
+      )}
       <div className="mb-6">
         <h2 className="text-2xl font-bold text-gray-800">Ventas</h2>
         <p className="text-gray-500 text-sm mt-1">

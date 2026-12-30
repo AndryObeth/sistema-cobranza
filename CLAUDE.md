@@ -252,10 +252,11 @@ Cobradores y jefe_camioneta reciben datos filtrados por `rutas_asignadas` (array
 - La misma `VITE_GOOGLE_MAPS_KEY` sirve para el mapa, geocodificación y Plus Codes
 
 ### PWA Offline
-- Cachea: `/api/pagos/todas-cuentas`, `/api/clientes`, `/api/pagos/cuenta/:id`, `/api/ventas`, `/api/visitas/cuenta/:id`, `/api/visitas` (agenda), `/api/cuentas/verificacion/*`, `/api/auditorias` (lista de arqueos)
+- Cachea: `/api/pagos/todas-cuentas`, `/api/clientes` (y `/opciones`, `/valores-distintos` aparte), `/api/productos`, `/api/usuarios`, `/api/devoluciones`, `/api/lista-negra`, `/api/pagos/cuenta/:id`, `/api/ventas`, `/api/visitas/cuenta/:id`, `/api/visitas` (agenda), `/api/cuentas/verificacion/*`, `/api/auditorias` (lista de arqueos)
 - Strategy: `NetworkFirst` con timeout de 5s, fallback a caché
 - Crítico para cobradores que trabajan sin conexión estable
 - Cola de escritura offline (`frontend/src/utils/offlineQueue.js`): pagos, visitas, cambios de día de cobranza, ubicaciones y liquidación anticipada se guardan en `localStorage` cuando falla la red (`navigator.onLine === false` o timeout/error sin `err.response`) y se reintentan solos al reconectar o cada 60s. Distingue error de red (`errorEsDeRed: true`, se reintenta en silencio) de rechazo real del servidor (`errorEsDeRed: false`, se muestra al usuario para revisión manual).
+- **Jefe de grupo en campo** (migración `20261230180000_cliente_idempotencia`): el alta de cliente (`POST_CLIENTE`, con `Cliente.idempotency_key`) y la venta (`POST_VENTA`, con `Venta.idempotency_key`) entran a la cola sin señal. Se le puede vender a un cliente que sigue en la cola: la venta lleva `cliente_local` (la clave del alta) y comparte `_grupo` con el alta, así se sube después y toma el `id_cliente` real (`idClienteSubido()`, localStorage `clientes_locales_subidos`). Clientes y Ventas los muestran "⏳ por subir". `POST /clientes` reintenta el número de expediente si dos altas chocan. Se cachean también productos, usuarios (`?rol=`), devoluciones, lista negra y `/clientes/opciones`·`valores-distintos` (en `api-clientes-aux`, antes compartían la única entrada de `api-clientes` y se borraban entre sí); esos catálogos (`CACHES_CATALOGO` en `Layout.jsx`) se conservan al actualizar y no se borran al sincronizar.
 - "Actualizar app" (botón en el sidebar) borra el service worker y cachés de código, pero preserva las cachés de datos (`CACHES_DE_DATOS` en `Layout.jsx`) para no dejar a un cobrador sin nada guardado si se queda sin señal justo después.
 
 ### Confiabilidad de escrituras — idempotencia

@@ -106,6 +106,8 @@ model Cliente {
   fecha_autorizacion      DateTime?
   id_autorizo             Int?
   notas_autorizacion      String?
+  // Alta sin señal: la cola offline reintenta con la misma clave sin duplicar
+  idempotency_key         String?       @unique
 
   // Relaciones
   vendedor_alta        Usuario?             @relation("ClienteAlta", fields: [id_vendedor_alta], references: [id_usuario])

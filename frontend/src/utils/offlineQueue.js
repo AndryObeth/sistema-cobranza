@@ -218,6 +218,61 @@ export function encolarDevolucion(datos) {
   return operacion
 }
 
+// Alta de cliente sin señal (jefe de grupo en campo). Lleva idempotency_key;
+// `_grupo` = esa misma clave, para que una venta a este cliente nuevo se suba
+// después de él (van en la misma fila de la cola).
+export function encolarCliente(payload) {
+  const queue = getQueue()
+  const operacion = {
+    id:           crypto.randomUUID(),
+    tipo:         'POST_CLIENTE',
+    datos:        { payload, _grupo: payload.idempotency_key, _meta: { cliente_nombre: payload.nombre } },
+    timestamp:    Date.now(),
+    sincronizado: false,
+    error:        null,
+  }
+  queue.push(operacion)
+  saveQueue(queue)
+  return operacion
+}
+
+// Venta sin señal. `cliente_local` = idempotency_key del alta del cliente si
+// todavía no se sube (se resuelve al sincronizar). Lleva idempotency_key propia.
+export function encolarVenta(payload, { cliente_local = null, cliente_nombre = '' } = {}) {
+  const queue = getQueue()
+  const operacion = {
+    id:           crypto.randomUUID(),
+    tipo:         'POST_VENTA',
+    datos:        { payload, cliente_local, _grupo: cliente_local || `venta-${payload.idempotency_key}`, _meta: { cliente_nombre } },
+    timestamp:    Date.now(),
+    sincronizado: false,
+    error:        null,
+  }
+  queue.push(operacion)
+  saveQueue(queue)
+  return operacion
+}
+
+// Clientes dados de alta sin señal que ya se subieron: clave local -> id_cliente
+const CLAVE_CLIENTES_LOCALES = 'clientes_locales_subidos'
+function guardarClienteSubido(clave, id) {
+  try {
+    const m = JSON.parse(localStorage.getItem(CLAVE_CLIENTES_LOCALES) || '{}')
+    m[clave] = id
+    localStorage.setItem(CLAVE_CLIENTES_LOCALES, JSON.stringify(m))
+  } catch { /* no crítico */ }
+}
+export function idClienteSubido(clave) {
+  try { return JSON.parse(localStorage.getItem(CLAVE_CLIENTES_LOCALES) || '{}')[clave] ?? null } catch { return null }
+}
+// Altas y ventas que siguen en la cola (para mostrarlas como "por subir")
+export function clientesEnCola() {
+  return getQueue().filter(op => op.tipo === 'POST_CLIENTE' && !op.sincronizado).map(op => ({ ...op.datos.payload, _op: op }))
+}
+export function ventasEnCola() {
+  return getQueue().filter(op => op.tipo === 'POST_VENTA' && !op.sincronizado)
+}
+
 // ── Sincronizar la cola completa ──────────────────────────────────────────────
 
 // Envía UNA operación de la cola. Devuelve { sincronizado, error, errorEsDeRed }.
@@ -252,6 +307,17 @@ async function enviarOperacion(op) {
     } else if (op.tipo === 'POST_DEVOLUCION') {
       const { _meta, ...payload } = op.datos
       await api.post('/devoluciones', payload, { timeout: 20000 })
+    } else if (op.tipo === 'POST_CLIENTE') {
+      const r = await api.post('/clientes', op.datos.payload, { timeout: 20000 })
+      guardarClienteSubido(op.datos.payload.idempotency_key, r.data.id_cliente)
+    } else if (op.tipo === 'POST_VENTA') {
+      const payload = { ...op.datos.payload }
+      if (op.datos.cliente_local) {
+        const id = idClienteSubido(op.datos.cliente_local)
+        if (!id) return { sincronizado: false, error: 'El cliente de esta venta todavía no se sube (revisa su alta)', errorEsDeRed: false }
+        payload.id_cliente = id
+      }
+      await api.post('/ventas', payload, { timeout: 30000 })
     } else if (op.tipo === 'POST_LIQUIDACION_ANTICIPADA') {
       const { id_cuenta, idempotency_key, origen_pago } = op.datos
       await api.post(`/cuentas/${id_cuenta}/liquidar-anticipado`, { idempotency_key, origen_pago }, { timeout: 20000 })
@@ -271,7 +337,7 @@ async function enviarOperacion(op) {
 // Clave para serializar: dos operaciones sobre la MISMA cuenta/cliente van una
 // tras otra (evita pisarse el saldo); las de cuentas distintas van en paralelo.
 function claveOrden(op) {
-  return String(op.datos?.id_cuenta ?? op.datos?.id_cliente ?? op.datos?.idCliente ?? op.id)
+  return String(op.datos?._grupo ?? op.datos?.id_cuenta ?? op.datos?.id_cliente ?? op.datos?.idCliente ?? op.id)
 }
 
 // `onProgreso(hecho, total)` — para mostrar avance. `concurrencia` = cuántas
