@@ -5,9 +5,15 @@ const { PrismaClient } = require('@prisma/client')
 const prisma = new PrismaClient()
 
 // GET /api/ventas
+// El jefe de grupo solo ve las ventas donde fue jefe de grupo o las que capturó
+const filtroJefe = (u) => u.rol === 'jefe_camioneta'
+  ? { OR: [{ id_jefe_camioneta: u.id }, { id_vendedor: u.id }] }
+  : {}
+
 router.get('/', auth, async (req, res) => {
   try {
     const ventas = await prisma.venta.findMany({
+      where: filtroJefe(req.usuario),
       include: {
         // Solo lo que usa la pantalla: con el cliente completo (fotos de
         // fachada, observaciones…) la respuesta pesaba varios MB, pasaba de
@@ -29,8 +35,8 @@ router.get('/', auth, async (req, res) => {
 // GET /api/ventas/:id
 router.get('/:id', auth, async (req, res) => {
   try {
-    const venta = await prisma.venta.findUnique({
-      where: { id_venta: parseInt(req.params.id) },
+    const venta = await prisma.venta.findFirst({
+      where: { id_venta: parseInt(req.params.id), ...filtroJefe(req.usuario) },
       include: {
         cliente: true,
         vendedor: true,

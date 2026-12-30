@@ -4,6 +4,12 @@ const auth = require('../middlewares/auth')
 const { PrismaClient } = require('@prisma/client')
 const prisma = new PrismaClient()
 
+// Crear/editar productos (precios) solo el administrador
+const soloAdmin = (req, res, next) => {
+  if (req.usuario.rol !== 'administrador') return res.status(403).json({ error: 'Solo el administrador puede modificar productos' })
+  next()
+}
+
 // GET /api/productos — listar activos
 router.get('/', auth, async (req, res) => {
   try {
@@ -31,7 +37,7 @@ router.get('/:id', auth, async (req, res) => {
 })
 
 // POST /api/productos — crear producto
-router.post('/', auth, async (req, res) => {
+router.post('/', auth, soloAdmin, async (req, res) => {
   try {
     const producto = await prisma.producto.create({ data: req.body })
     res.status(201).json(producto)
@@ -41,7 +47,7 @@ router.post('/', auth, async (req, res) => {
 })
 
 // PUT /api/productos/:id — actualizar producto
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', auth, soloAdmin, async (req, res) => {
   try {
     const producto = await prisma.producto.update({
       where: { id_producto: parseInt(req.params.id) },

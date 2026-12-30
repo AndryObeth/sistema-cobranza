@@ -40,7 +40,8 @@ model Usuario {
   ventas_como_vendedor       Venta[]              @relation("VendedorVenta")
   ventas_como_cobrador       Venta[]              @relation("CobradorVenta")
   ventas_como_jefe_camioneta Venta[]              @relation("JefeCamionetaVenta")
-  clientes_registrados       Cliente[]
+  clientes_registrados       Cliente[]            @relation("ClienteAlta")
+  clientes_autorizados       Cliente[]            @relation("ClienteAutorizo")
   pagos_registrados          Pago[]
   seguimientos               SeguimientoCliente[]
   comisiones_vendedor        ComisionVendedor[]
@@ -99,9 +100,16 @@ model Cliente {
   plus_code               String?
   dia_cobranza            DiaCobranza?
   activo                  Boolean       @default(true)
+  // Clientes que registra un jefe de grupo en campo quedan por autorizar
+  // hasta que la oficina (admin/secretaria) revisa sus datos
+  datos_autorizados       Boolean       @default(true)
+  fecha_autorizacion      DateTime?
+  id_autorizo             Int?
+  notas_autorizacion      String?
 
   // Relaciones
-  vendedor_alta        Usuario?             @relation(fields: [id_vendedor_alta], references: [id_usuario])
+  vendedor_alta        Usuario?             @relation("ClienteAlta", fields: [id_vendedor_alta], references: [id_usuario])
+  autorizo             Usuario?             @relation("ClienteAutorizo", fields: [id_autorizo], references: [id_usuario])
   ventas               Venta[]
   cuentas              Cuenta[]
   pagos                Pago[]

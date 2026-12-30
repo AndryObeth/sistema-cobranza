@@ -11,7 +11,10 @@ import api from '../api'
 // cancelar cuentas, dar descuentos o aprobar cortes.
 const menu = [
   { path: '/',          label: 'Dashboard',  icono: '📊', roles: ['administrador'] },
-  { path: '/clientes',  label: 'Clientes',   icono: '👥', roles: ['administrador', 'secretaria', 'vendedor', 'jefe_camioneta'] },
+  { path: '/clientes',  label: 'Clientes',   icono: '👥', roles: ['administrador', 'secretaria', 'vendedor'] },
+  // El jefe de grupo no ve Clientes: solo los que registra en campo hasta que la oficina los autoriza
+  { path: '/clientes',  label: 'Mis registros', icono: '📝', roles: ['jefe_camioneta'] },
+  { path: '/autorizar-clientes', label: 'Autorizar clientes', icono: '✅', roles: ['administrador', 'secretaria'] },
   { path: '/productos', label: 'Productos',  icono: '📦', roles: ['administrador', 'secretaria', 'vendedor', 'jefe_camioneta'] },
   { path: '/ventas',    label: 'Ventas',     icono: '🧾', roles: ['administrador', 'secretaria', 'vendedor', 'jefe_camioneta'] },
   { path: '/cobranza',  label: 'Cobranza',   icono: '💰', roles: ['cobrador', 'administrador', 'supervisor_cobranza'] },
@@ -20,7 +23,7 @@ const menu = [
   { path: '/listado',   label: 'Listado',    icono: '📋', roles: ['administrador'] },
   { path: '/primera-visita', label: 'Primera visita', icono: '🔍', roles: ['administrador', 'supervisor_cobranza'] },
   { path: '/supervision', label: 'Supervisión', icono: '🕵️', roles: ['administrador', 'supervisor_cobranza'] },
-  { path: '/devoluciones', label: 'Devoluciones', icono: '📦', roles: ['administrador'] },
+  { path: '/devoluciones', label: 'Devoluciones', icono: '📦', roles: ['administrador', 'jefe_camioneta'] },
   { path: '/lista-negra', label: 'Lista Negra', icono: '⛔', roles: null },
   { path: '/cortes',      label: 'Cortes',      icono: '✂️',  roles: ['administrador', 'supervisor_cobranza', 'cobrador'] },
   { path: '/usuarios',    label: 'Usuarios',    icono: '👤', roles: ['administrador'] },
@@ -124,6 +127,7 @@ export default function Layout({ children }) {
   const [pendientesVerificacion, setPendientesVerificacion] = useState(0)
   const [pendientesSupervision, setPendientesSupervision] = useState(0)
   const [pendientesDevolucion, setPendientesDevolucion] = useState(0)
+  const [pendientesAutorizar, setPendientesAutorizar] = useState(0)
   const [sincProgreso, setSincProgreso] = useState(null) // { hecho, total } | null
 
   const mostrarToast = (mensaje, tipo = 'info') => {
@@ -300,9 +304,24 @@ export default function Layout({ children }) {
     }
   }, [usuario?.rol])
 
-  // Devoluciones pendientes de recoger (solo admin)
+  // Clientes de campo por autorizar (admin/secretaria)
   useEffect(() => {
-    if (usuario?.rol !== 'administrador') return
+    if (!['administrador', 'secretaria'].includes(usuario?.rol)) return
+    const consultar = () => {
+      api.get('/clientes/por-autorizar/conteo').then(r => setPendientesAutorizar(r.data.pendientes || 0)).catch(() => {})
+    }
+    consultar()
+    const intervalo = setInterval(consultar, 60000)
+    window.addEventListener('clientes-autorizados', consultar)
+    return () => {
+      clearInterval(intervalo)
+      window.removeEventListener('clientes-autorizados', consultar)
+    }
+  }, [usuario?.rol])
+
+  // Devoluciones pendientes de recoger (admin: todas; jefe de grupo: las suyas)
+  useEffect(() => {
+    if (!['administrador', 'jefe_camioneta'].includes(usuario?.rol)) return
     const consultar = () => {
       api.get('/devoluciones/conteo').then(r => setPendientesDevolucion(r.data.pendientes || 0)).catch(() => {})
     }
@@ -468,6 +487,11 @@ export default function Layout({ children }) {
                     {pendientesSupervision > 9 ? '9+' : pendientesSupervision}
                   </span>
                 )}
+                {item.path === '/autorizar-clientes' && pendientesAutorizar > 0 && (
+                  <span className="absolute -top-1.5 -right-2 bg-green-600 text-white text-[9px] leading-none min-w-[14px] h-[14px] rounded-full flex items-center justify-center px-0.5">
+                    {pendientesAutorizar > 9 ? '9+' : pendientesAutorizar}
+                  </span>
+                )}
                 {item.path === '/devoluciones' && pendientesDevolucion > 0 && (
                   <span className="absolute -top-1.5 -right-2 bg-orange-500 text-white text-[9px] leading-none min-w-[14px] h-[14px] rounded-full flex items-center justify-center px-0.5">
                     {pendientesDevolucion > 9 ? '9+' : pendientesDevolucion}
@@ -490,6 +514,11 @@ export default function Layout({ children }) {
                   {item.path === '/supervision' && pendientesSupervision > 0 && (
                     <span className="bg-red-500 text-white text-[10px] leading-none min-w-[16px] h-[16px] rounded-full flex items-center justify-center px-1">
                       {pendientesSupervision > 9 ? '9+' : pendientesSupervision}
+                    </span>
+                  )}
+                  {item.path === '/autorizar-clientes' && pendientesAutorizar > 0 && (
+                    <span className="bg-green-600 text-white text-[10px] leading-none min-w-[16px] h-[16px] rounded-full flex items-center justify-center px-1">
+                      {pendientesAutorizar > 9 ? '9+' : pendientesAutorizar}
                     </span>
                   )}
                   {item.path === '/devoluciones' && pendientesDevolucion > 0 && (

@@ -1,9 +1,12 @@
 import { useState, useEffect } from 'react'
 import Layout from '../../components/Layout.jsx'
 import api from '../../api.js'
+import { useAuth } from '../../context/AuthContext.jsx'
 import { incluyeTexto } from '../../utils/texto.js'
 
 export default function Productos() {
+  const { usuario } = useAuth()
+  const esAdmin = usuario?.rol === 'administrador'   // solo el admin crea/edita productos
   const [productos, setProductos] = useState([])
   const [busqueda, setBusqueda] = useState('')
   const [cargando, setCargando] = useState(true)
@@ -77,12 +80,14 @@ export default function Productos() {
           <h2 className="text-2xl font-bold text-gray-800">Productos</h2>
           <p className="text-gray-500 text-sm mt-1">{productos.length} productos en catálogo</p>
         </div>
-        <button
-          onClick={() => setModalAbierto(true)}
-          className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition"
-        >
-          + Nuevo producto
-        </button>
+        {esAdmin && (
+          <button
+            onClick={() => setModalAbierto(true)}
+            className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition"
+          >
+            + Nuevo producto
+          </button>
+        )}
       </div>
 
       <div className="mb-4">

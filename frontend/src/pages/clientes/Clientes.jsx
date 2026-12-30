@@ -507,6 +507,11 @@ const FORM_VACIO = {
 export default function Clientes() {
   const { usuario } = useAuth()
   const esAdmin = ['administrador', 'supervisor_cobranza'].includes(usuario?.rol)
+  // Jefe de grupo: aquí solo ve y corrige los clientes que registró en campo
+  // mientras la oficina no los autoriza (el backend ya filtra)
+  const esJefe = usuario?.rol === 'jefe_camioneta'
+  const puedeEditarFila = esAdmin || esJefe
+  const [avisoAlta, setAvisoAlta]           = useState('')
 
   const [clientes, setClientes]             = useState([])
   const [filtroExp, setFiltroExp]           = useState('')
@@ -734,7 +739,7 @@ export default function Clientes() {
       }
     }
     const filas = clientes.map(c => ({ ...c, mp: mpDeCliente.get(c.id_cliente) || null }))
-    for (const r of sueltos) {
+    for (const r of (esJefe ? [] : sueltos)) {
       filas.push({
         id_cliente: `mp-${r.id_lista_negra}`, sinExpediente: true,
         numero_expediente: '', nombre: r.nombre, alias: r.alias, telefono: r.telefono,
@@ -744,7 +749,7 @@ export default function Clientes() {
     }
     const totalMP = filas.filter(f => f.mp).length
     return { filasTodas: filas, totalActivos: filas.length - totalMP, totalMP }
-  }, [clientes, listaMP])
+  }, [clientes, listaMP, esJefe])
 
   const clientesFiltrados = filasTodas.filter(c => {
     if (vista === 'activos' && c.mp)  return false
@@ -878,7 +883,11 @@ export default function Clientes() {
       if (clienteEditando) {
         await api.put(`/clientes/${clienteEditando}`, payload)
       } else {
-        await api.post('/clientes', payload)
+        const r = await api.post('/clientes', payload)
+        if (esJefe) {
+          setAvisoAlta(`📝 ${r.data.nombre} (exp. ${r.data.numero_expediente}) quedó registrado. La oficina revisará sus datos para autorizarlo; ya le puedes capturar la venta.`)
+          setTimeout(() => setAvisoAlta(''), 8000)
+        }
       }
       cerrarModal()
       cargarClientes()
@@ -909,9 +918,9 @@ export default function Clientes() {
     <Layout>
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h2 className="text-2xl font-bold text-gray-800">Clientes</h2>
+          <h2 className="text-2xl font-bold text-gray-800">{esJefe ? 'Mis registros' : 'Clientes'}</h2>
           <p className="text-gray-500 text-sm mt-1">
-            {clientesFiltrados.length !== totalVista
+            {esJefe ? `${totalVista} por autorizar en oficina` : clientesFiltrados.length !== totalVista
               ? `${clientesFiltrados.length} de ${totalVista} clientes`
               : `${totalVista} clientes`}
           </p>
@@ -936,7 +945,13 @@ export default function Clientes() {
         </div>
       </div>
 
-      <div className="mb-3 flex gap-2 overflow-x-auto">
+      {esJefe && (
+        <p className="mb-3 text-xs text-gray-600 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
+          Aquí salen los clientes que registras en campo hasta que la oficina revisa sus datos y los autoriza. Mientras tanto puedes corregirlos.
+        </p>
+      )}
+      {avisoAlta && <p className="mb-3 text-sm text-green-800 bg-green-50 border border-green-200 rounded-lg px-3 py-2">{avisoAlta}</p>}
+      {!esJefe && <div className="mb-3 flex gap-2 overflow-x-auto">
         {[
           ['todos',   `Todos (${filasTodas.length})`, 'bg-gray-800 text-white'],
           ['activos', `✅ Activos (${totalActivos})`, 'bg-green-600 text-white'],
@@ -947,7 +962,7 @@ export default function Clientes() {
             {label}
           </button>
         ))}
-      </div>
+      </div>}
 
       <div className="mb-4 flex flex-col sm:flex-row gap-2">
         <input
@@ -985,7 +1000,7 @@ export default function Clientes() {
       {cargando ? (
         <div className="bg-white rounded-2xl shadow p-12 text-center text-gray-500">Cargando...</div>
       ) : clientesFiltrados.length === 0 ? (
-        <div className="bg-white rounded-2xl shadow p-12 text-center text-gray-400">No hay clientes registrados</div>
+        <div className="bg-white rounded-2xl shadow p-12 text-center text-gray-400">{esJefe ? 'No tienes clientes por autorizar' : 'No hay clientes registrados'}</div>
       ) : (
         <>
           {/* Cards — móvil */}
@@ -1015,7 +1030,7 @@ export default function Clientes() {
                   {c.dia_cobranza && <span>{LABEL_DIA_COBRANZA[c.dia_cobranza]}</span>}
                   {c.telefono && <span>{c.telefono}</span>}
                 </div>
-                {esAdmin && !c.sinExpediente && (
+                {puedeEditarFila && !c.sinExpediente && (
                   <div className="flex justify-end mt-2">
                     <button
                       onClick={e => abrirEdicion(e, c)}
@@ -1042,7 +1057,7 @@ export default function Clientes() {
                     <th className="text-left px-6 py-3 text-gray-600 font-medium">Ruta</th>
                     <th className="hidden md:table-cell text-left px-6 py-3 text-gray-600 font-medium">Día</th>
                     <th className="text-left px-4 md:px-6 py-3 text-gray-600 font-medium">Estado</th>
-                    {esAdmin && <th className="px-4 md:px-6 py-3"></th>}
+                    {puedeEditarFila && <th className="px-4 md:px-6 py-3"></th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -1067,7 +1082,7 @@ export default function Clientes() {
                           </span>
                         ) : <span className="px-2 py-1 rounded-full text-xs font-medium bg-red-100 text-red-700">no vender</span>}
                       </td>
-                      {esAdmin && (
+                      {puedeEditarFila && (
                         <td className="px-4 md:px-6 py-4 text-right">
                           {!c.sinExpediente && <button
                             onClick={e => abrirEdicion(e, c)}

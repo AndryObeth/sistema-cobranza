@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import Layout from '../../components/Layout.jsx'
 import api from '../../api.js'
+import { useAuth } from '../../context/AuthContext.jsx'
 import { incluyeTexto, empiezaCon } from '../../utils/texto.js'
 import { imprimirControlDevoluciones } from '../../utils/controlDevoluciones.js'
 import { compartirTicketDevolucion, folioDevolucion } from '../../utils/ticketDevolucion.js'
@@ -9,6 +10,7 @@ import { compartirTicketDevolucion, folioDevolucion } from '../../utils/ticketDe
 // Cobranza (la cuenta se cancela al instante); aquí se sigue hasta que la
 // mercancía regresa: quién tiene la tarjeta (jefe de grupo), con qué promotor,
 // cuántos días lleva, y se imprime el formato para firmar.
+// El jefe de grupo entra en solo lectura y ve solo las suyas (jefe o promotor).
 
 const fmt = (n) => `$${parseFloat(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`
 const hoyISO = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' })
@@ -38,6 +40,8 @@ function chipDias(d) {
 }
 
 export default function Devoluciones() {
+  const { usuario } = useAuth()
+  const esAdmin = usuario?.rol === 'administrador'
   const [lista, setLista] = useState([])
   const [usuarios, setUsuarios] = useState([])
   const [cargando, setCargando] = useState(true)
@@ -68,7 +72,7 @@ export default function Devoluciones() {
 
   useEffect(() => {
     cargar()
-    api.get('/usuarios').then(r => setUsuarios(r.data)).catch(() => {})
+    if (esAdmin) api.get('/usuarios').then(r => setUsuarios(r.data)).catch(() => {})
   }, [])
 
   const avisarCambio = () => window.dispatchEvent(new Event('devoluciones-actualizadas'))
@@ -143,10 +147,10 @@ export default function Devoluciones() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button onClick={() => setRegistrando(true)}
+            {esAdmin && <button onClick={() => setRegistrando(true)}
               className="bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold px-4 py-2 rounded-lg">
               + Registrar devolución
-            </button>
+            </button>}
             <button onClick={imprimir} disabled={filtradas.length === 0}
               className="bg-gray-800 hover:bg-gray-900 disabled:bg-gray-300 text-white text-sm font-semibold px-4 py-2 rounded-lg">
               🖨️ Imprimir control
@@ -155,6 +159,7 @@ export default function Devoluciones() {
         </div>
 
         <p className="text-xs text-gray-500 mb-3">
+          {!esAdmin && <b className="block text-gray-700">Devoluciones donde eres jefe de grupo o promotor. Lleva la mercancía a bodega para que la registren.</b>}
           Las reportan cobradores y supervisores desde Cobranza (botón "📦 Devolución" en la cuenta). Al reportarla la cuenta se cancela y deja de salir en cobranza; los abonos se quedan como están.
         </p>
 
@@ -172,12 +177,12 @@ export default function Devoluciones() {
         <div className="flex flex-col sm:flex-row gap-2 mb-4">
           <input value={busqueda} onChange={e => setBusqueda(e.target.value)} placeholder="Buscar cuenta, cliente, producto o dirección…"
             className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-          <select value={filtroJefe} onChange={e => setFiltroJefe(e.target.value)}
+          {esAdmin && <select value={filtroJefe} onChange={e => setFiltroJefe(e.target.value)}
             className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white">
             <option value="">Todos los jefes de grupo</option>
             {jefesEnLista.map(([id, nombre]) => <option key={id} value={String(id)}>{nombre}</option>)}
             <option value="sin">Sin jefe de grupo</option>
-          </select>
+          </select>}
         </div>
 
         {mensaje && <p className="mb-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{mensaje}</p>}
@@ -219,7 +224,7 @@ export default function Devoluciones() {
                   <div className="mt-3 grid sm:grid-cols-2 gap-2">
                     <label className="text-xs text-gray-500">
                       Jefe de grupo
-                      {pendiente ? (
+                      {pendiente && esAdmin ? (
                         <select value={d.jefe_grupo?.id_usuario || ''} disabled={guardandoAsignacion === d.id_devolucion}
                           onChange={e => asignar(d, 'id_jefe_grupo', e.target.value)}
                           className={`mt-0.5 w-full border rounded-lg px-2 py-1.5 text-sm bg-white text-gray-800 ${d.jefe_grupo ? 'border-gray-300' : 'border-amber-400 bg-amber-50'}`}>
@@ -233,7 +238,7 @@ export default function Devoluciones() {
                     </label>
                     <label className="text-xs text-gray-500">
                       Promotor
-                      {pendiente ? (
+                      {pendiente && esAdmin ? (
                         <select value={d.promotor?.id_usuario || ''} disabled={guardandoAsignacion === d.id_devolucion}
                           onChange={e => asignar(d, 'id_promotor', e.target.value)}
                           className="mt-0.5 w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white text-gray-800">
@@ -266,7 +271,7 @@ export default function Devoluciones() {
                     </div>
                   )}
 
-                  {!d.en_mp && !pendiente && (
+                  {esAdmin && !d.en_mp && !pendiente && (
                     <div className="mt-2 flex justify-end">
                       <button onClick={() => setMandandoMP(d)}
                         className="text-xs border border-gray-800 text-gray-800 hover:bg-gray-100 px-3 py-1.5 rounded-lg font-medium">
@@ -274,7 +279,7 @@ export default function Devoluciones() {
                       </button>
                     </div>
                   )}
-                  {pendiente && (
+                  {pendiente && esAdmin && (
                     <div className="mt-3 flex flex-wrap justify-end gap-2">
                       {!d.en_mp && (
                         <button onClick={() => setMandandoMP(d)}

@@ -4,6 +4,16 @@ const auth = require('../middlewares/auth')
 const { PrismaClient } = require('@prisma/client')
 const prisma = new PrismaClient()
 
+// Autorización de clientes de campo: lo que registra un jefe de grupo queda
+// "por autorizar"; la oficina (admin/secretaria) revisa los datos y lo autoriza.
+const PUEDEN_AUTORIZAR = ['administrador', 'secretaria']
+const esJefe = (u) => u.rol === 'jefe_camioneta'
+// El jefe solo ve sus registros pendientes; los demás no ven los pendientes en Clientes
+const filtroAutorizacion = (u) => esJefe(u)
+  ? { id_vendedor_alta: u.id, datos_autorizados: false }
+  : { datos_autorizados: true }
+const CAMPOS_CLIENTE = ['nombre', 'alias', 'telefono', 'municipio', 'colonia', 'direccion', 'referencias', 'ruta', 'dia_cobranza', 'observaciones_generales']
+
 const GMAPS_KEY = process.env.GOOGLE_MAPS_KEY || 'AIzaSyCyxJz71a1Sxghckwxiq00PKckjbSeK0vg'
 
 async function geocodearPlusCode(plusCode) {
@@ -30,10 +40,10 @@ async function plusCodeDesdeCoordenadas(lat, lng) {
   return null
 }
 
-// GET /api/clientes — listar todos
+// GET /api/clientes — listar todos (el jefe de grupo: solo sus registros por autorizar)
 router.get('/', auth, async (req, res) => {
   try {
-    const where = { activo: true }
+    const where = { activo: true, ...filtroAutorizacion(req.usuario) }
     if (req.usuario.rol === 'cobrador' && req.usuario.rutas_asignadas?.length) {
       where.ruta = { in: req.usuario.rutas_asignadas }
     }
@@ -45,7 +55,8 @@ router.get('/', auth, async (req, res) => {
         telefono: true, municipio: true, colonia: true, direccion: true,
         referencias: true, ruta: true, estado_cliente: true, nivel_riesgo: true,
         observaciones_generales: true, latitud: true, longitud: true,
-        plus_code: true, dia_cobranza: true, activo: true
+        plus_code: true, dia_cobranza: true, activo: true,
+        datos_autorizados: true, fecha_alta: true,
       }
     })
     res.json(clientes)
@@ -100,11 +111,82 @@ router.get('/valores-distintos', auth, async (req, res) => {
   }
 })
 
+// GET /api/clientes/por-autorizar — clientes de campo pendientes (admin/secretaria)
+router.get('/por-autorizar', auth, async (req, res) => {
+  try {
+    if (!PUEDEN_AUTORIZAR.includes(req.usuario.rol)) return res.status(403).json({ error: 'Sin permiso' })
+    const pendientes = await prisma.cliente.findMany({
+      where: { activo: true, datos_autorizados: false },
+      orderBy: { fecha_alta: 'asc' },
+      select: {
+        id_cliente: true, numero_expediente: true, nombre: true, alias: true, telefono: true,
+        municipio: true, colonia: true, direccion: true, referencias: true, ruta: true,
+        dia_cobranza: true, observaciones_generales: true, latitud: true, longitud: true,
+        fecha_alta: true, foto_fachada: false,
+        vendedor_alta: { select: { id_usuario: true, nombre: true } },
+        cuentas: { select: { numero_cuenta: true, estado_cuenta: true, estado_verificacion: true } },
+      },
+    })
+    // Posibles duplicados por teléfono (últimos 10 dígitos) contra clientes ya autorizados
+    const tel = t => String(t || '').replace(/\D/g, '').slice(-10)
+    const tels = [...new Set(pendientes.map(c => tel(c.telefono)).filter(t => t.length === 10))]
+    const conTel = tels.length ? await prisma.cliente.findMany({
+      where: { activo: true, datos_autorizados: true, telefono: { not: null } },
+      select: { id_cliente: true, numero_expediente: true, nombre: true, telefono: true },
+    }) : []
+    const porTel = new Map()
+    conTel.forEach(c => { const t = tel(c.telefono); if (tels.includes(t)) porTel.set(t, [...(porTel.get(t) || []), c]) })
+    res.json(pendientes.map(c => ({ ...c, mismo_telefono: porTel.get(tel(c.telefono)) || [] })))
+  } catch (error) {
+    res.status(500).json({ error: 'Error al obtener clientes por autorizar', detalle: error.message })
+  }
+})
+
+// GET /api/clientes/por-autorizar/conteo — badge del menú
+router.get('/por-autorizar/conteo', auth, async (req, res) => {
+  try {
+    if (!PUEDEN_AUTORIZAR.includes(req.usuario.rol)) return res.json({ pendientes: 0 })
+    res.json({ pendientes: await prisma.cliente.count({ where: { activo: true, datos_autorizados: false } }) })
+  } catch (error) {
+    res.status(500).json({ error: 'Error al contar' })
+  }
+})
+
+// PUT /api/clientes/:id/autorizar — { ...datos corregidos, notas } (admin/secretaria)
+router.put('/:id/autorizar', auth, async (req, res) => {
+  try {
+    if (!PUEDEN_AUTORIZAR.includes(req.usuario.rol)) return res.status(403).json({ error: 'Solo administrador o secretaria pueden autorizar' })
+    const id = parseInt(req.params.id)
+    const actual = await prisma.cliente.findUnique({ where: { id_cliente: id }, select: { datos_autorizados: true } })
+    if (!actual) return res.status(404).json({ error: 'Cliente no encontrado' })
+    if (actual.datos_autorizados) return res.status(400).json({ error: 'Este cliente ya estaba autorizado' })
+    const b = req.body || {}
+    const data = {}
+    for (const k of CAMPOS_CLIENTE) {
+      if (b[k] === undefined) continue
+      data[k] = k === 'nombre' ? String(b[k] || '').replace(/\s+/g, ' ').trim() : (b[k] || null)
+    }
+    if (data.nombre === '') return res.status(400).json({ error: 'El nombre no puede quedar vacío' })
+    const cliente = await prisma.cliente.update({
+      where: { id_cliente: id },
+      data: {
+        ...data,
+        datos_autorizados: true, fecha_autorizacion: new Date(), id_autorizo: req.usuario.id,
+        notas_autorizacion: (b.notas || '').trim() || null,
+      },
+      select: { id_cliente: true, numero_expediente: true, nombre: true },
+    })
+    res.json(cliente)
+  } catch (error) {
+    res.status(500).json({ error: 'Error al autorizar cliente', detalle: error.message })
+  }
+})
+
 // GET /api/clientes/:id — detalle de un cliente
 router.get('/:id', auth, async (req, res) => {
   try {
-    const cliente = await prisma.cliente.findUnique({
-      where: { id_cliente: parseInt(req.params.id) },
+    const cliente = await prisma.cliente.findFirst({
+      where: { id_cliente: parseInt(req.params.id), ...(esJefe(req.usuario) ? { id_vendedor_alta: req.usuario.id } : {}) },
       include: {
         cuentas: {
           orderBy: { fecha_inicio: 'desc' }
@@ -291,6 +373,8 @@ router.post('/', auth, async (req, res) => {
       observaciones_generales: b.observaciones_generales || null,
       dia_cobranza:            b.dia_cobranza            || null,
       id_vendedor_alta:        req.usuario.id,
+      // Lo que registra un jefe de grupo en campo lo revisa la oficina
+      datos_autorizados:       !esJefe(req.usuario),
     }
 
     // Campos agregados en migraciones posteriores — solo incluir si el cliente los conoce
@@ -643,6 +727,12 @@ router.put('/fusionar-valor', auth, async (req, res) => {
 router.put('/:id', auth, async (req, res) => {
   try {
     const b = req.body
+    // El jefe de grupo solo corrige sus registros que aún no autoriza la oficina
+    if (esJefe(req.usuario)) {
+      const propio = await prisma.cliente.findFirst({ where: { id_cliente: parseInt(req.params.id), id_vendedor_alta: req.usuario.id } })
+      if (!propio) return res.status(403).json({ error: 'Solo puedes corregir los clientes que tú registraste' })
+      if (propio.datos_autorizados) return res.status(403).json({ error: 'Ya lo autorizó la oficina; pide ahí cualquier corrección' })
+    }
 
     const data = {
       nombre:                  String(b.nombre || '').replace(/\s+/g, ' ').trim(),

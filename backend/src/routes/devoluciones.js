@@ -24,6 +24,17 @@ const soloAdmin = (req, res, next) => {
   next()
 }
 
+// El jefe de grupo consulta (solo lectura) las devoluciones donde es jefe de grupo o promotor
+const adminOJefe = (req, res, next) => {
+  if (!['administrador', 'jefe_camioneta'].includes(req.usuario.rol)) {
+    return res.status(403).json({ error: 'No tienes acceso a devoluciones' })
+  }
+  next()
+}
+const filtroJefe = (u) => u.rol === 'jefe_camioneta'
+  ? { OR: [{ id_jefe_grupo: u.id }, { id_promotor: u.id }] }
+  : {}
+
 const INCLUDE = {
   jefe_grupo: { select: { id_usuario: true, nombre: true } },
   promotor:   { select: { id_usuario: true, nombre: true } },
@@ -165,20 +176,20 @@ router.post('/', auth, async (req, res) => {
 })
 
 // GET /api/devoluciones?estado=pendiente|recibida|no_procede|todas&q=&id_jefe=
-router.get('/', auth, soloAdmin, async (req, res) => {
+router.get('/', auth, adminOJefe, async (req, res) => {
   try {
     const { estado, q, id_jefe } = req.query
-    const where = {}
+    const where = filtroJefe(req.usuario)
     if (estado && estado !== 'todas') where.estado = estado
     if (id_jefe === 'sin') where.id_jefe_grupo = null
     else if (id_jefe) where.id_jefe_grupo = parseInt(id_jefe)
     if (q && q.trim()) {
       const t = q.trim()
-      where.OR = [
+      where.AND = [{ OR: [
         { numero_cuenta: { startsWith: t, mode: 'insensitive' } },
         { nombre_cliente: { contains: t, mode: 'insensitive' } },
         { producto: { contains: t, mode: 'insensitive' } },
-      ]
+      ] }]
     }
     const lista = await prisma.devolucion.findMany({
       where, include: INCLUDE,
@@ -241,9 +252,9 @@ router.post('/:id/mp', auth, soloAdmin, async (req, res) => {
 })
 
 // GET /api/devoluciones/conteo — pendientes (badge del menú)
-router.get('/conteo', auth, soloAdmin, async (req, res) => {
+router.get('/conteo', auth, adminOJefe, async (req, res) => {
   try {
-    res.json({ pendientes: await prisma.devolucion.count({ where: { estado: 'pendiente' } }) })
+    res.json({ pendientes: await prisma.devolucion.count({ where: { estado: 'pendiente', ...filtroJefe(req.usuario) } }) })
   } catch (error) {
     res.status(500).json({ error: 'Error al contar devoluciones' })
   }

@@ -117,7 +117,7 @@ El middleware `auth.js` solo usa el JWT para probar identidad (`decoded.id`); en
 | POST | `/api/cuentas/:id/cancelar` | Admin/supervisor. `motivo`, `notas`, `enviar_mp` opcional (manda a Lista Negra con saldo y último abono) |
 | GET/POST/PUT/DELETE | `/api/lista-negra` | GET todos los roles; escritura solo admin (DELETE = baja lógica) |
 | GET/POST/PUT/DELETE | `/api/prestamos-empleados`, `/:id/movimientos` | Préstamos a Empleados, solo admin (ver sección) |
-| GET/POST/PUT | `/api/productos` | |
+| GET/POST/PUT | `/api/productos` | POST/PUT solo admin (precios) |
 | GET/POST/PUT/DELETE | `/api/usuarios` | Escritura solo admin (antes no se verificaba rol). DELETE solo borra usuarios sin historial (ventas, pagos, cortes, arqueos…); con historial responde `puede_desactivar` y la pantalla ofrece desactivarlo. Las contraseñas son bcrypt: no se pueden ver, solo cambiar (la pantalla muestra una vez la recién puesta para copiar/enviar) |
 | GET | `/api/dashboard/resumen` | KPIs del día |
 | GET/POST | `/api/cortes` | Cortes cobrador y vendedor |
@@ -135,7 +135,7 @@ El middleware `auth.js` solo usa el JWT para probar identidad (`decoded.id`); en
 | PUT | `/api/auditorias/:id/registrar` | Captura en campo; servidor compara. Acepta `idempotency_key` |
 | PUT | `/api/auditorias/:id/resolver`, `/:id/cancelar` | Solo admin |
 | POST | `/api/devoluciones` | Reportar devolución (cobrador/supervisor en sus rutas, admin). `{ id_cuenta, motivo, comentario, idempotency_key }`; cancela la cuenta al instante |
-| GET | `/api/devoluciones?estado=&q=&id_jefe=`, `/conteo` | Solo admin (lista y badge de pendientes) |
+| GET | `/api/devoluciones?estado=&q=&id_jefe=`, `/conteo` | Admin (todas) y jefe_camioneta (solo donde es jefe de grupo o promotor). Lista y badge de pendientes |
 | GET/POST | `/api/devoluciones/buscar-cuenta?q=`, `/:id/mp` | Solo admin: buscar cuenta para registrar (incluye canceladas) y mandar al cliente a MP |
 | PUT | `/api/devoluciones/:id`, `/:id/recibir`, `/:id/no-procede` | Solo admin: cambiar jefe de grupo/promotor, registrar mercancía recibida, regresar (reactiva la cuenta) |
 
@@ -145,10 +145,10 @@ El middleware `auth.js` solo usa el JWT para probar identidad (`decoded.id`); en
 |---|---|
 | `administrador` | Todo |
 | `supervisor_cobranza` | Cobranza, Agenda, Mapa, Lista Negra (lectura), Cortes, **Primera visita** (primer filtro de cuentas nuevas) y **Supervisión** (arqueos a cobradores). Redirige a `/cobranza` al login. Solo ve cartera/agenda de sus `rutas_asignadas`; solo puede cobrar en cuentas pendientes de verificación o el abono que da el cliente durante un arqueo. **No puede** cancelar cuentas, aplicar descuentos ni aprobar/reabrir cortes (solo admin, bloqueado en backend) |
-| `secretaria` | Clientes, Productos, Ventas |
+| `secretaria` | Clientes, Productos, Ventas, Autorizar clientes |
 | `vendedor` | Clientes, Productos, Ventas |
 | `cobrador` | Cobranza, Visitas, Mapa (filtrado por `rutas_asignadas`) |
-| `jefe_camioneta` | Clientes, Productos, Ventas, Mapa |
+| `jefe_camioneta` | **Mis registros** (en vez de Clientes: solo los clientes que él registró y la oficina aún no autoriza, ver "Autorización de clientes de campo"), Productos (solo lectura), Ventas (solo las suyas: `id_jefe_camioneta` o `id_vendedor` = él, también en `GET /ventas/:id`), Mapa, Lista Negra (lectura) y Devoluciones (solo lectura, las que tiene como jefe de grupo o promotor, con badge de pendientes) |
 
 Cobradores y jefe_camioneta reciben datos filtrados por `rutas_asignadas` (array — un cobrador puede tener más de una ruta) en clientes, cuentas y mapa.
 
@@ -222,6 +222,12 @@ Cobradores y jefe_camioneta reciben datos filtrados por `rutas_asignadas` (array
 - **Registrar desde la pantalla** (admin, "+ Registrar devolución"): busca la cuenta (`GET /devoluciones/buscar-cuenta?q=`, número exacto o sin letra, o nombre) y la registra con el mismo `POST /devoluciones`. El admin puede registrar cuentas **ya canceladas** a mano (no se vuelven a cancelar ni se toca el motivo de la venta; `estado_cuenta_anterior = cancelada`, así "no procede" las deja canceladas).
 - **Devolución + MP** (mala paga que además devuelve el producto): `enviar_mp: true` en el POST (solo admin; de cobrador/supervisor se ignora) o después `POST /devoluciones/:id/mp` (`{ notas }`). Crea el registro en Lista Negra como "Cancelar cuenta → MP": saldo al reportar, último abono, `id_cliente`, `numero_cuenta` y en observaciones el folio y producto. No duplica si el cliente ya está en MP activo. La lista trae `en_mp` (chip "🚫 En MP").
 - Folio `DEV-0001` (= `id_devolucion`). Al registrar el ingreso a bodega el modal se queda abierto con "🧾 Compartir ticket (RawBT)" (`utils/ticketDevolucion.js`, texto 32 columnas sin acentos: folio, fechas, cuenta, cliente, producto, cómo llegó, motivo, promotor, jefe de grupo, quién recibió y firmas Entregó/Recibió). Se reimprime con "🧾 Ticket" en las recibidas.
+
+### Autorización de clientes de campo (`/autorizar-clientes`, migración `20261230120000_autorizacion_clientes`)
+- Un cliente que da de alta un jefe de grupo (`POST /clientes` con rol `jefe_camioneta`) queda con `datos_autorizados = false`. Los de los demás roles quedan autorizados (default `true`; los clientes de antes también).
+- El jefe ya no ve Clientes: su menú "Mis registros" (`/clientes`) solo trae sus pendientes (`GET /clientes` filtra `id_vendedor_alta = él`), y los puede corregir mientras no se autoricen; `GET /clientes/:id` solo los suyos. Al vender sí elige cualquier cliente (`/clientes/opciones`, solo nombre y expediente) y puede vender a uno pendiente (la cuenta pasa por Primera visita igual).
+- Los pendientes no salen en Clientes para los demás roles hasta autorizarse.
+- Pantalla "✅ Autorizar clientes" (admin y secretaria, badge verde): `GET /clientes/por-autorizar` (con `mismo_telefono` contra clientes autorizados), `/por-autorizar/conteo`, `PUT /clientes/:id/autorizar` (campos corregidos opcionales + `notas`; guarda `fecha_autorizacion`, `id_autorizo`, `notas_autorizacion`). Avisa también mismo nombre fonético que otro expediente y posible MP.
 
 ### Crédito Mayoristas (`/mayoristas`, modelos `Mayorista` y `MovimientoMayorista`)
 - Cuenta corriente por mayorista: `cargo` (se le fía) sube el saldo, `abono` lo baja. Solo admin.
